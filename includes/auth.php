@@ -62,6 +62,10 @@ function start_app_session(): void
     ]);
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
+    $savePath = session_save_path();
+    if ($savePath === '' || !is_dir($savePath) || !is_writable($savePath)) {
+        session_save_path(sys_get_temp_dir());
+    }
     session_start();
 }
 
