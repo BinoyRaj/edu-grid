@@ -23,7 +23,7 @@ jobs:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          server-dir: /edugrid-stg/
+          server-dir: /
           state-name: ${{ (github.event.inputs.force_upload == 'true' || github.event.inputs.force_upload == '') && format('.ftp-deploy-sync-state-{0}.json', github.run_id) || '.ftp-deploy-sync-state.json' }}
           exclude: |
             **/.git*
