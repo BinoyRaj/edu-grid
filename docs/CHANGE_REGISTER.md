@@ -12,7 +12,7 @@ Add a new entry, with the next CR number, for every change before it is merged.
 |---|---|---|---|---|---|---|---|
 | CR-001 | 2026-12-06 | Edu-Grid LMS v1 (PHP / cPanel) | Whole system | High | `revamp/php-cpanel` · `86cb965` | API + E2E suite | Done (on branch) |
 | CR-002 | 2026-12-06 | Academic calendar, weekly timetable grid, quick login, Greenwood dataset, dashboard redesign | Calendar, timetable, dashboards, login, seed data | High | `Rev-1` · `1af0eba` | 203 passed, 2 skipped | Done (on branch) |
-| CR-003 | 2026-12-06 | Classes & Timetable reorganisation (grades → sections → subjects, bell schedules, clash checks, bulk tools) | Admin › Classes, Admin › Timetable, rollover, CSV import | High | `Rev-1` · see entry | 217 passed, 2 skipped | Done (on branch) |
+| CR-003 | 2026-12-06 | Classes & Timetable reorganisation (grades → sections → subjects, bell schedules, clash checks, bulk tools) | Admin › Classes, Admin › Timetable, rollover, CSV import | High | `Rev-1` · `20d4f93` | 217 passed, 2 skipped | Done (on branch) |
 
 ---
 
@@ -46,7 +46,7 @@ Add a new entry, with the next CR number, for every change before it is merged.
 ## CR-003 — Classes & Timetable reorganisation
 
 - **Date:** 2026-12-06 · **Branch:** `Rev-1` · **Status:** Done (on branch)
-- **Commit:** the commit on `Rev-1` that adds this entry — `git log --oneline -- docs/CHANGE_REGISTER.md`
+- **Commit:** `20d4f93`
 - **Requested by:** Product owner
 - **Reason:** Admin › Classes & Timetable was one flat list. That works for 3 grades × 3 sections, but not for a full school (LKG–Grade 12, about 13 sections per grade, around 180 sections and over 1,200 subject classes).
 - **Decisions agreed:**
