@@ -5,6 +5,8 @@
  *   php database/install.php --fresh --seed=stg     # drop everything, schema + STG/E2E seed
  *   php database/install.php --seed=prod            # schema + initial GLOBAL_ADMIN
  *   php database/install.php --seed=none            # schema only
+ *   php database/install.php --fresh --seed=scale   # STG seed + a full-size LKG–12 demo school
+ *                                                   # (run `node database/tools/gen-scale.js` first)
  *
  * Uses config/env.php (or EDUGRID_* env vars). Works for MySQL and SQLite:
  * MySQL uses schema.sql, SQLite uses schema.sqlite.sql. Seed date expressions
@@ -24,8 +26,8 @@ date_default_timezone_set((string) app_config('APP_TIMEZONE', 'UTC'));
 $opts = getopt('', ['fresh', 'seed::']);
 $fresh = isset($opts['fresh']);
 $seed = $opts['seed'] ?? 'stg';
-if (!in_array($seed, ['stg', 'prod', 'none'], true)) {
-    fwrite(STDERR, "Unknown --seed value '{$seed}' (use stg|prod|none)\n");
+if (!in_array($seed, ['stg', 'scale', 'prod', 'none'], true)) {
+    fwrite(STDERR, "Unknown --seed value '{$seed}' (use stg|scale|prod|none)\n");
     exit(1);
 }
 
@@ -109,17 +111,49 @@ $exists = $driver === 'sqlite'
     ? (bool) $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='institutions'")->fetchColumn()
     : (bool) $pdo->query("SHOW TABLES LIKE 'institutions'")->fetchColumn();
 
+// Incremental migrations: database/migrations/NNN_name.<driver>.sql, applied once each, in order.
+$migrations = glob(__DIR__ . "/migrations/*.{$driver}.sql") ?: [];
+sort($migrations);
+$migrationId = static fn (string $file) => basename($file, ".{$driver}.sql");
+
 if ($exists) {
-    echo "Schema already present — skipping (use --fresh to rebuild).\n";
+    echo "Schema already present — applying pending migrations (use --fresh to rebuild).\n";
+    $pdo->exec('CREATE TABLE IF NOT EXISTS schema_migrations (id VARCHAR(100) PRIMARY KEY, applied_at '
+        . ($driver === 'sqlite' ? 'TEXT' : 'TIMESTAMP') . ' DEFAULT CURRENT_TIMESTAMP)');
+    $done = $pdo->query('SELECT id FROM schema_migrations')->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($migrations as $file) {
+        $mid = $migrationId($file);
+        if (in_array($mid, $done, true)) {
+            continue;
+        }
+        $n = run_file($pdo, $file, $driver);
+        $pdo->prepare('INSERT INTO schema_migrations (id) VALUES (?)')->execute([$mid]);
+        echo "Migrated: {$mid} ({$n} statements)\n";
+    }
 } else {
     $n = run_file($pdo, $schemaFile, $driver);
     echo "Applied schema: {$n} statements from " . basename($schemaFile) . "\n";
+    // The full schema already contains every migration's changes.
+    foreach ($migrations as $file) {
+        $pdo->prepare('INSERT INTO schema_migrations (id) VALUES (?)')->execute([$migrationId($file)]);
+    }
 }
 
 if ($seed !== 'none') {
     // STG/E2E = the two small schools + the Greenwood High School dataset
     // (generated from docs/greenwood_high_school_test_dataset.md by database/tools/gen-greenwood-high.js).
-    $seedFiles = $seed === 'stg' ? ['seed_stg.sql', 'seed_greenwood_high.sql', 'seed_calendar.sql'] : ['seed.sql'];
+    $seedFiles = match ($seed) {
+        'stg' => ['seed_stg.sql', 'seed_greenwood_high.sql', 'seed_calendar.sql'],
+        // + School C "Sunrise Scale Academy" (LKG–12 × 13 sections), generated & git-ignored.
+        'scale' => ['seed_stg.sql', 'seed_greenwood_high.sql', 'seed_calendar.sql', 'seed_scale.sql'],
+        default => ['seed.sql'],
+    };
+    foreach ($seedFiles as $name) {
+        if (!is_file(__DIR__ . '/' . $name)) {
+            fwrite(STDERR, "Missing database/{$name} — generate it first: node database/tools/gen-scale.js\n");
+            exit(1);
+        }
+    }
     $pdo->beginTransaction();
     try {
         foreach ($seedFiles as $name) {

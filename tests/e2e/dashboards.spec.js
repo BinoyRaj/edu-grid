@@ -191,7 +191,7 @@ test.describe('Admin (School A)', () => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await uiLogin(page, USERS.adminA, DASHBOARDS.adminA);
-    for (const id of ['overview', 'academic-years', 'structure', 'classes', 'people', 'exams', 'import', 'notices', 'fees', 'library', 'transport', 'hostel']) {
+    for (const id of ['overview', 'academic-years', 'structure', 'classes', 'timetable', 'people', 'exams', 'import', 'notices', 'fees', 'library', 'transport', 'hostel']) {
       await page.click(`#nav-${id}`);
       await expect(page.locator(`#section-${id}`)).toBeVisible();
       await expect(page.locator(`#section-${id}`)).not.toContainText(/Something went wrong/i);

@@ -62,6 +62,10 @@ test.describe.serial('Academic year rollover', () => {
     const newMath = all.find((c) => c.academic_year_id === newYear.id && c.name === 'Grade 10 - A' && /Math/i.test(c.subject_name));
     expect(newMath, 'math class cloned into the new year').toBeTruthy();
     expect(all.filter((c) => c.academic_year_id === newYear.id).length).toBeGreaterThanOrEqual(2);
+    // Sections come along (class teacher, home room, stream) and cloned classes stay in them.
+    const secs = (await admin.get('/api/admin/sections.php', { academic_year_id: newYear.id })).body.data.items;
+    expect(secs.map((x) => x.label)).toEqual(expect.arrayContaining(['10-A', '11-B', '12-C']));
+    expect(secs.find((x) => x.label === '11-B')).toMatchObject({ stream_name: 'Science', home_room: 'Class 11B', class_count: 6 });
 
     await expect(page.locator(`#promote-to option[value="${newMath.id}"]`)).toHaveCount(1);
     await page.selectOption('#promote-from', IDS.mathClassA);

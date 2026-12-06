@@ -6,15 +6,15 @@ import {
 } from '../ui.js';
 import { closedBanner, upcomingBreaksCard } from '../calendar-widgets.js';
 import { renderCalendar } from './calendar.js';
+import { renderClassesArea, renderTimetableArea } from './admin-classes.js';
 import { bootLayout, tierAtLeast } from '../layout.js';
-import { birthdaysWidget, noticesWidget, loadEngagement, timetableGrid } from '../widgets.js';
+import { birthdaysWidget, noticesWidget, loadEngagement } from '../widgets.js';
 import { donut } from '../viz.js';
 import { renderLibrary } from '../modules/library.js';
 import { renderFees } from '../modules/fees.js';
 import { renderTransport } from '../modules/transport.js';
 import { renderHostel } from '../modules/hostel.js';
 
-const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 /* ═══════════════════ Overview ═══════════════════ */
 async function renderOverview(root, ctx) {
@@ -106,13 +106,14 @@ async function renderYears(root, ctx) {
   const cloneTarget = h('select', { id: 'clone-target', class: 'input' }, yearOpts.map((o) => o.cloneNode(true)));
   if (prev) cloneSource.value = prev.id;
   if (active) cloneTarget.value = active.id;
+  const cloneTt = h('input', { type: 'checkbox', id: 'clone-timetable', class: 'checkbox' });
   const cloneBtn = h('button', { type: 'button', class: 'btn-primary', id: 'clone-btn' }, icon('layers'), 'Clone classes');
   cloneBtn.addEventListener('click', async () => {
     if (cloneSource.value === cloneTarget.value) { toast('Choose two different years', 'error'); return; }
     cloneBtn.disabled = true;
     try {
-      const r = await patch('admin/academic-years', { id: cloneTarget.value, action: 'clone_classes', source_year_id: cloneSource.value });
-      toast(`${r.cloned} class section(s) cloned`);
+      const r = await patch('admin/academic-years', { id: cloneTarget.value, action: 'clone_classes', source_year_id: cloneSource.value, include_timetable: cloneTt.checked });
+      toast(`${r.cloned} class section(s) cloned${r.sections_cloned ? ` in ${r.sections_cloned} section(s)` : ''}`);
       rerender();
     } catch (e) { toast(e.message, 'error'); } finally { cloneBtn.disabled = false; }
   });
@@ -163,6 +164,8 @@ async function renderYears(root, ctx) {
         h('h3', { class: 'flex items-center gap-2 text-sm font-semibold text-slate-900' }, h('span', { class: 'grid h-6 w-6 place-items-center rounded-full bg-brand-600 text-xs text-white' }, '1'), 'Clone class structure'),
         h('div', {}, h('label', { class: 'label', for: 'clone-source' }, 'From year'), cloneSource),
         h('div', {}, h('label', { class: 'label', for: 'clone-target' }, 'Into year'), cloneTarget),
+        h('label', { class: 'flex min-h-[44px] cursor-pointer items-center gap-3', for: 'clone-timetable' }, cloneTt,
+          h('span', { class: 'text-sm text-slate-700' }, "Also copy each section's timetable")),
         cloneBtn, copyCalBtn),
       h('div', { class: 'space-y-3 rounded-2xl bg-slate-50/70 p-4' },
         h('h3', { class: 'flex items-center gap-2 text-sm font-semibold text-slate-900' }, h('span', { class: 'grid h-6 w-6 place-items-center rounded-full bg-brand-600 text-xs text-white' }, '2'), 'Bulk promote students'),
@@ -215,94 +218,7 @@ async function renderStructure(root, ctx) {
 }
 
 /* ═══════════════════ Classes, enrollment & timetable ═══════════════════ */
-async function renderClasses(root, ctx, yearId = '', host = root) {
-  const [years, classes, depts, subjects, faculty] = await Promise.all([
-    get('admin/academic-years'), get('admin/classes', { academic_year_id: yearId }), get('admin/departments'), get('admin/subjects'),
-    get('admin/users', { role: 'FACULTY', limit: 100 }),
-  ]);
-  const facultyOpts = faculty.items.filter((f) => f.faculty_profile).map((f) => ({ value: f.faculty_profile.id, label: f.name }));
-  const yearSel = h('select', { id: 'classes-year', class: 'input w-auto' }, years.items.map((y) => h('option', { value: y.id, selected: y.id === (classes.academic_year_id || '') }, `${y.name}${y.is_active ? ' (active)' : ''}`)));
-  const refresh = () => rerenderInto(host, (fresh) => renderClasses(fresh, ctx, yearSel.value, host));
-  yearSel.addEventListener('change', refresh);
-
-  const addClass = () => formModal({
-    title: 'Add class section', id: 'class-form', successMessage: 'Class created',
-    description: 'A class section is one subject taught to one group of students in the active year.',
-    fields: [
-      { name: 'name', label: 'Section name', required: true, placeholder: 'Grade 10 - A', full: true },
-      { name: 'department_id', label: 'Department', type: 'select', required: true, placeholder: 'Choose…', options: options(depts.items) },
-      { name: 'subject_id', label: 'Subject', type: 'select', required: true, placeholder: 'Choose…', options: options(subjects.items, 'id', (s) => `${s.name} (${s.code})`) },
-      { name: 'faculty_id', label: 'Faculty', type: 'select', placeholder: 'Unassigned', full: true, options: facultyOpts },
-    ],
-    onSubmit: async (v) => { await post('admin/classes', { ...v, academic_year_id: yearSel.value || undefined }); await refresh(); },
-  });
-
-  const editClass = (c) => formModal({
-    title: `Edit ${c.name} · ${c.subject_name}`, id: 'class-edit-form', successMessage: 'Class updated',
-    fields: [
-      { name: 'name', label: 'Section name', required: true, value: c.name, full: true },
-      { name: 'faculty_id', label: 'Faculty', type: 'select', placeholder: 'Unassigned', full: true, value: c.faculty_id || '', options: facultyOpts },
-    ],
-    onSubmit: async (v) => { await patch('admin/classes', { id: c.id, name: v.name, faculty_id: v.faculty_id || null }); await refresh(); },
-  });
-
-  const manageStudents = async (c) => {
-    const [enrolled, all] = await Promise.all([get('admin/enrollments', { class_id: c.id }), get('admin/users', { role: 'STUDENT', limit: 100 })]);
-    const enrolledIds = new Set(enrolled.items.map((s) => s.student_id));
-    const candidates = all.items.filter((u) => u.student_profile && !enrolledIds.has(u.student_profile.id));
-    let m;
-    const list = dataTable({ rows: enrolled.items, empty: 'No students enrolled yet.', columns: [
-      { label: 'Student', key: 'name' }, { label: 'Enrollment', key: 'enrollment_number' },
-      { label: '', render: (s) => (c.year_is_active ? h('button', { type: 'button', class: 'btn-ghost text-rose-600', onclick: async () => {
-        await del('admin/enrollments', { class_id: c.id, student_id: s.student_id }); toast('Removed'); m.close(); manageStudents(c);
-      } }, 'Remove') : '') }] });
-    const { form } = buildForm([{ name: 'student_ids', label: 'Add students', type: 'checklist', options: candidates.map((u) => ({ value: u.student_profile.id, label: `${u.name} (${u.student_profile.enrollment_number})` })) }], {
-      id: 'enroll-form', submitText: 'Enroll selected', layout: 'grid gap-4',
-      onSubmit: async (v) => { if (!v.student_ids.length) return; await post('admin/enrollments', { class_id: c.id, student_ids: v.student_ids }); toast('Students enrolled'); m.close(); await refresh(); },
-    });
-    m = openModal({ title: `${c.name} · ${c.subject_name}`, description: `${c.academic_year_name} · ${enrolled.items.length} student(s)`, wide: true,
-      content: h('div', { class: 'space-y-6' }, list, c.year_is_active ? form : h('p', { class: 'alert-info' }, 'Past academic years are read-only.')) });
-  };
-
-  const manageTimetable = async (c) => {
-    const slots = await get('admin/schedules', { class_id: c.id });
-    let m;
-    const { form } = buildForm([
-      { name: 'day_of_week', label: 'Day', type: 'select', required: true, options: DAYS.map((d) => ({ value: d, label: fmt.title(d) })) },
-      { name: 'room', label: 'Room' },
-      { name: 'start_time', label: 'Start', type: 'time', required: true },
-      { name: 'end_time', label: 'End', type: 'time', required: true },
-    ], { id: 'slot-form', submitText: 'Add slot', onSubmit: async (v) => { await post('admin/schedules', { class_id: c.id, ...v }); toast('Slot added'); m.close(); manageTimetable(c); } });
-    m = openModal({ title: `Timetable · ${c.name} · ${c.subject_name}`, wide: true, content: h('div', { class: 'space-y-6' },
-      dataTable({ rows: slots.items, empty: 'No slots yet.', columns: [
-        { label: 'Day', render: (s) => fmt.title(s.day_of_week) }, { label: 'Time', render: (s) => `${s.start_time} – ${s.end_time}` }, { label: 'Room', key: 'room' },
-        { label: '', render: (s) => h('button', { type: 'button', class: 'btn-ghost text-rose-600', onclick: async () => { await del('admin/schedules', { id: s.id }); m.close(); manageTimetable(c); } }, 'Remove') }] }),
-      form) });
-  };
-
-  const timetable = await get('admin/schedules');
-  root.append(
-    card({
-      title: 'Class sections', id: 'classes-card', bodyClass: '',
-      actions: [yearSel, h('button', { type: 'button', class: 'btn-primary', id: 'class-add-btn', onclick: addClass, disabled: !depts.items.length || !subjects.items.length }, icon('plus'), 'Add class')],
-      body: dataTable({
-        id: 'classes-table', rows: classes.items, empty: 'No classes for this academic year.', emptyIcon: 'building',
-        rowAttrs: (c) => ({ 'data-class-id': c.id }),
-        columns: [
-          { label: 'Class', render: (c) => h('div', {}, h('div', { class: 'font-medium text-slate-900' }, c.name), h('div', { class: 'text-xs text-slate-500' }, c.academic_year_name)) },
-          { label: 'Subject', render: (c) => `${c.subject_name} (${c.subject_code})` },
-          { label: 'Faculty', render: (c) => c.faculty_name || badge('Unassigned', 'amber') },
-          { label: 'Students', key: 'student_count' },
-          { label: '', render: (c) => h('div', { class: 'flex flex-wrap justify-end gap-2' },
-            h('button', { type: 'button', class: 'btn-soft', onclick: () => manageStudents(c) }, 'Students'),
-            h('button', { type: 'button', class: 'btn-secondary', onclick: () => manageTimetable(c) }, 'Timetable'),
-            c.year_is_active ? h('button', { type: 'button', class: 'btn-ghost', onclick: () => editClass(c) }, 'Edit') : null) },
-        ],
-      }),
-    }),
-    card({ title: 'Weekly timetable (active year)', id: 'admin-timetable', body: timetableGrid(timetable.items, { id: 'admin-timetable-grid' }) }),
-  );
-}
+// Classes & Timetable live in ./admin-classes.js (grade → section drill-down, timetable lenses, bell schedules).
 
 /* ═══════════════════ People ═══════════════════ */
 const PEOPLE_TABS = [
@@ -568,7 +484,8 @@ bootLayout({
     { id: 'calendar', label: 'Academic Calendar', icon: 'calendar', title: 'Academic Calendar', render: renderCalendar },
     { id: 'academic-years', label: 'Academic Years', icon: 'calendar', title: 'Academic Years & Rollover', render: renderYears },
     { id: 'structure', label: 'Departments & Subjects', icon: 'layers', render: renderStructure },
-    { id: 'classes', label: 'Classes & Timetable', icon: 'building', render: (r, c) => renderClasses(r, c) },
+    { id: 'classes', label: 'Classes', icon: 'building', title: 'Classes & Sections', render: renderClassesArea },
+    { id: 'timetable', label: 'Timetable', icon: 'clock', title: 'Timetable', render: renderTimetableArea },
     { id: 'people', label: 'People', icon: 'users', render: renderPeople },
     { id: 'exams', label: 'Exams', icon: 'clipboard', render: renderExams },
     { id: 'import', label: 'Bulk Import', icon: 'upload', title: 'Bulk CSV Import', tier: 'GROWTH', render: renderImport },

@@ -195,3 +195,19 @@ INSERT INTO hostel_mess_menu (id, institution_id, day_of_week, meal_type, timing
 ('a0900000-0000-4000-8000-000000000026', '11111111-1111-4111-8111-111111111111', 'SUNDAY', 'LUNCH', '12:30 PM - 02:00 PM', 'Special Thali, Ice Cream'),
 ('a0900000-0000-4000-8000-000000000027', '11111111-1111-4111-8111-111111111111', 'SUNDAY', 'SNACKS', '04:30 PM - 05:30 PM', 'Cake, Tea'),
 ('a0900000-0000-4000-8000-000000000028', '11111111-1111-4111-8111-111111111111', 'SUNDAY', 'DINNER', '07:30 PM - 09:00 PM', 'Chapati, Dal, Aloo Matar, Rice');
+
+-- ── Grades, streams & sections (Classes & Timetable reorganisation) ──
+-- School A's grades (10th–12th Standard) and its 9 sections come from seed_greenwood_high.sql; the
+-- original 'Grade 10 - A' classes above are deliberately left without a section (legacy data to organise).
+INSERT INTO streams (id, institution_id, name, code) VALUES
+('a9100000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'Science', 'SCI'),
+('a9100000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', 'Commerce', 'COM'),
+('a9100000-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111', 'Humanities', 'HUM');
+
+INSERT INTO departments (id, institution_id, name, code, kind, stage, sort_order) VALUES
+('b6000000-0000-4000-8000-000000000002', '22222222-2222-4222-8222-222222222222', 'Grade 5', 'G5', 'GRADE', 'PRIMARY', 7);
+
+INSERT INTO sections (id, institution_id, academic_year_id, department_id, name, stream_id, class_teacher_id, home_room, capacity) VALUES
+('b9200000-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'b5000000-0000-4000-8000-000000000001', 'b6000000-0000-4000-8000-000000000002', 'B', NULL, 'b2000000-0000-4000-8000-000000000001', 'Room 5B', 40);
+
+UPDATE class_sections SET section_id = 'b9200000-0000-4000-8000-000000000001' WHERE id = 'b8000000-0000-4000-8000-000000000001';

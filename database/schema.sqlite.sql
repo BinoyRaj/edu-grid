@@ -53,6 +53,9 @@ CREATE TABLE departments (
     institution_id VARCHAR(36) NOT NULL,
     name VARCHAR(255) NOT NULL,
     code VARCHAR(50) NOT NULL,
+    kind VARCHAR(12) NOT NULL DEFAULT 'DEPARTMENT', -- DEPARTMENT (subject group) | GRADE (LKG … 12)
+    stage VARCHAR(20) NULL,       -- grades only: PRE_PRIMARY | PRIMARY | MIDDLE | SECONDARY | SENIOR_SECONDARY
+    sort_order INT NOT NULL DEFAULT 0, -- grades only: LKG=1, UKG=2, Grade 1=3 … Grade 12=14
     UNIQUE (institution_id, code),
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
 );
@@ -105,6 +108,38 @@ CREATE TABLE subjects (
 );
 CREATE INDEX idx_subj_inst ON subjects (institution_id);
 
+-- Senior-secondary streams (Science, Commerce, Humanities …); a Grade 11/12 section belongs to one.
+CREATE TABLE streams (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    UNIQUE (institution_id, code),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- A section is one group of students in a grade for a year (e.g. Grade 10 · A): it has a class
+-- teacher and a fixed home room. Subject classes (class_sections) hang off it via section_id.
+CREATE TABLE sections (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    academic_year_id VARCHAR(36) NOT NULL,
+    department_id VARCHAR(36) NOT NULL,      -- the grade (departments.kind = 'GRADE')
+    name VARCHAR(20) NOT NULL,               -- section letter / label: 'A', 'B' …
+    stream_id VARCHAR(36) NULL,              -- senior secondary only
+    class_teacher_id VARCHAR(36) NULL,       -- faculty_profiles.id
+    home_room VARCHAR(50) NULL,
+    capacity INT NULL,
+    UNIQUE (academic_year_id, department_id, name),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
+    FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+    FOREIGN KEY (department_id) REFERENCES departments(id),
+    FOREIGN KEY (stream_id) REFERENCES streams(id) ON DELETE SET NULL,
+    FOREIGN KEY (class_teacher_id) REFERENCES faculty_profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX idx_stream_inst ON streams (institution_id);
+CREATE INDEX idx_section_inst_year ON sections (institution_id, academic_year_id);
+
 CREATE TABLE class_sections (
     id VARCHAR(36) PRIMARY KEY,
     institution_id VARCHAR(36) NOT NULL,
@@ -113,6 +148,7 @@ CREATE TABLE class_sections (
     subject_id VARCHAR(36) NOT NULL,
     faculty_id VARCHAR(36) NULL,
     name VARCHAR(100) NOT NULL,
+    section_id VARCHAR(36) NULL REFERENCES sections(id) ON DELETE SET NULL,
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
     FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
     FOREIGN KEY (department_id) REFERENCES departments(id),
@@ -120,6 +156,7 @@ CREATE TABLE class_sections (
     FOREIGN KEY (faculty_id) REFERENCES faculty_profiles(id) ON DELETE SET NULL
 );
 CREATE INDEX idx_cs_inst_year ON class_sections (institution_id, academic_year_id);
+CREATE INDEX idx_cs_section ON class_sections (section_id);
 
 CREATE TABLE enrollments (
     id VARCHAR(36) PRIMARY KEY,
@@ -336,3 +373,44 @@ CREATE TABLE calendar_settings (
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
 );
 CREATE INDEX idx_cal_inst_year ON calendar_events (institution_id, academic_year_id, start_date);
+
+-- Bell schedule: the periods of a school day, per stage (KG runs a half day).
+CREATE TABLE bell_periods (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    stage VARCHAR(20) NOT NULL,          -- PRE_PRIMARY | PRIMARY | MIDDLE | SECONDARY | SENIOR_SECONDARY
+    period_no INT NOT NULL,              -- 1, 2, 3 …
+    label VARCHAR(30) NULL,              -- optional, e.g. 'Assembly'
+    start_time VARCHAR(10) NOT NULL,
+    end_time VARCHAR(10) NOT NULL,
+    UNIQUE (institution_id, stage, period_no),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- Subject template per grade (and stream for 11–12): which subjects a section studies and how often.
+CREATE TABLE grade_subjects (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    department_id VARCHAR(36) NOT NULL,  -- the grade
+    stream_id VARCHAR(36) NULL,          -- NULL = every section of the grade
+    subject_id VARCHAR(36) NOT NULL,
+    periods_per_week INT NOT NULL DEFAULT 1,
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
+    FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+    FOREIGN KEY (stream_id) REFERENCES streams(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE timetable_settings (
+    institution_id VARCHAR(36) PRIMARY KEY,
+    max_teacher_periods INT NOT NULL DEFAULT 30, -- weekly load limit flagged by the setup checks
+    include_saturday INTEGER DEFAULT 0,                        -- timetable grids show a Saturday column
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_gs_grade ON grade_subjects (department_id);
+
+-- Applied incremental migrations (database/migrations/*); a fresh install marks them all applied.
+CREATE TABLE schema_migrations (
+    id VARCHAR(100) PRIMARY KEY,
+    applied_at TEXT DEFAULT CURRENT_TIMESTAMP
+);

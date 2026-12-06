@@ -13,6 +13,7 @@ require_once APP_ROOT . '/includes/helpers.php';
 require_once APP_ROOT . '/includes/csrf.php';
 require_once APP_ROOT . '/includes/auth.php';
 require_once APP_ROOT . '/includes/calendar.php';
+require_once APP_ROOT . '/includes/sections.php';
 
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');

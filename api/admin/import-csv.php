@@ -2,7 +2,7 @@
 /**
  * POST /api/admin/import-csv.php — ADMIN, Growth plan and above (LLD §6.3).
  *
- * multipart/form-data: type=students|timetable, file=<csv>   (or JSON { type, csv_text })
+ * multipart/form-data: type=students|timetable|calendar|sections, file=<csv>   (or JSON { type, csv_text })
  *
  * students  — header: student_name,email,enrollment_number,parent_email,parent_name,phone
  *             optional columns: department_code, date_of_birth, gender, batch
@@ -10,6 +10,11 @@
  *             Creates users + parent_profiles + student_profiles (linked), must_change_password = TRUE,
  *             all inside ONE transaction — any invalid row aborts the whole import (400 + row errors).
  * timetable — header: class_id,day_of_week,start_time,end_time,room
+ *             or by name: grade_code,section,subject_code,day_of_week,period  (+ optional room; period = bell
+ *             period number of the grade's stage). Every row is clash-checked (teacher / room / section).
+ * sections  — header: grade_code,section,class_teacher_email,home_room  optional: stream_code, capacity
+ *             (+ param apply_template, default true: each new section gets its grade's template subjects).
+ *             Existing sections (same grade + name) are skipped, so a re-import is harmless.
  * calendar  — header: title,type,start_date,end_date  optional: department_code,description,classes_held
  */
 declare(strict_types=1);
@@ -22,8 +27,8 @@ require_tier('GROWTH', 'Bulk CSV import');
 
 $in = input();
 $type = strtolower((string) ($in['type'] ?? ''));
-if (!in_array($type, ['students', 'timetable', 'calendar'], true)) {
-    json_validation_error(['type' => 'Must be one of: students, timetable, calendar']);
+if (!in_array($type, ['students', 'timetable', 'calendar', 'sections'], true)) {
+    json_validation_error(['type' => 'Must be one of: students, timetable, calendar, sections']);
 }
 
 // ── Read CSV text from upload or body ──
@@ -141,17 +146,155 @@ if ($type === 'calendar') {
     json_success(['type' => 'calendar', 'created' => $created, 'skipped' => count($valid) - $created], "{$created} calendar event(s) imported", 201);
 }
 
+/** Active-year sections keyed "GRADECODE|NAME" (for the by-name formats). */
+function sections_by_code(string $inst, string $yearId): array
+{
+    $map = [];
+    foreach (db_all(
+        "SELECT sec.id, sec.name, d.code, d.stage, d.sort_order FROM sections sec JOIN departments d ON d.id = sec.department_id
+         WHERE sec.institution_id = ? AND sec.academic_year_id = ?",
+        [$inst, $yearId]
+    ) as $r) {
+        $map[strtoupper($r['code']) . '|' . strtoupper($r['name'])] = $r;
+    }
+    return $map;
+}
+
+/* ─────────────────────────── Sections ─────────────────────────── */
+if ($type === 'sections') {
+    require_headers($headers, ['grade_code', 'section', 'class_teacher_email', 'home_room']);
+    $yearId = active_academic_year($inst)['id'] ?? null;
+    if (!$yearId) {
+        json_validation_error(['file' => 'Create and activate an academic year first']);
+    }
+    $grades = [];
+    foreach (db_all("SELECT id, name, code, kind, stage, sort_order FROM departments WHERE institution_id = ? AND kind = 'GRADE'", [$inst]) as $g) {
+        $grades[strtoupper($g['code'])] = cast_ints($g, ['sort_order']);
+    }
+    $streams = array_column(db_all("SELECT id, UPPER(code) AS code FROM streams WHERE institution_id = ?", [$inst]), 'id', 'code');
+    $teachers = array_column(db_all(
+        "SELECT fp.id, LOWER(u.email) AS email FROM faculty_profiles fp JOIN users u ON u.id = fp.user_id WHERE u.institution_id = ?",
+        [$inst]
+    ), 'id', 'email');
+    $existing = sections_by_code($inst, $yearId);
+    $usedRooms = array_flip(array_map('mb_strtolower', array_column(db_all(
+        "SELECT home_room FROM sections WHERE institution_id = ? AND academic_year_id = ? AND home_room IS NOT NULL", [$inst, $yearId]
+    ), 'home_room')));
+    $errors = [];
+    $valid = [];
+    $skipped = 0;
+    $seen = [];
+    foreach ($rows as $r) {
+        $line = $r['_line'];
+        $g = $grades[strtoupper($r['grade_code'])] ?? null;
+        $name = strtoupper($r['section']);
+        $key = strtoupper($r['grade_code']) . '|' . $name;
+        $room = trim($r['home_room']);
+        $senior = $g && ($g['stage'] ?: stage_for_rank($g['sort_order'] ?: 14)) === 'SENIOR_SECONDARY';
+        $stream = ($r['stream_code'] ?? '') !== '' ? ($streams[strtoupper($r['stream_code'])] ?? false) : null;
+        $cap = ($r['capacity'] ?? '') === '' ? null : filter_var($r['capacity'], FILTER_VALIDATE_INT);
+        if (!$g) {
+            $errors["row_{$line}"] = 'unknown grade_code (create the grade first)';
+        } elseif (!preg_match('/^[A-Z0-9][A-Z0-9 ._-]{0,19}$/', $name)) {
+            $errors["row_{$line}"] = 'section must be a short name such as A';
+        } elseif (isset($existing[$key])) {
+            $skipped++;
+        } elseif (isset($seen[$key])) {
+            $errors["row_{$line}"] = 'this section appears twice in the file';
+        } elseif (!($teacher = $teachers[strtolower($r['class_teacher_email'])] ?? null)) {
+            $errors["row_{$line}"] = 'class_teacher_email is not a teacher of this school';
+        } elseif ($room === '' || isset($usedRooms[mb_strtolower($room)])) {
+            $errors["row_{$line}"] = $room === '' ? 'home_room is required' : "home room {$room} is already taken";
+        } elseif ($stream === false) {
+            $errors["row_{$line}"] = 'unknown stream_code';
+        } elseif ($senior && !$stream) {
+            $errors["row_{$line}"] = 'stream_code is required for Grade 11–12 sections';
+        } elseif (!$senior && $stream) {
+            $errors["row_{$line}"] = 'streams apply to Grade 11–12 sections only';
+        } elseif ($cap === false || ($cap !== null && ($cap < 1 || $cap > 200))) {
+            $errors["row_{$line}"] = 'capacity must be a whole number 1–200';
+        } else {
+            $seen[$key] = true;
+            $usedRooms[mb_strtolower($room)] = true;
+            $valid[] = [$g, $name, $stream, $teacher, $room, $cap];
+        }
+    }
+    if ($errors) {
+        json_validation_error($errors, 'Import aborted: ' . count($errors) . ' invalid row(s). No data was saved.');
+    }
+    $applyTemplate = to_bool($in['apply_template'] ?? true);
+    $classes = with_transaction(function () use ($valid, $inst, $yearId, $applyTemplate) {
+        $n = 0;
+        foreach ($valid as [$g, $name, $stream, $teacher, $room, $cap]) {
+            $id = uuid_v4();
+            db_exec(
+                "INSERT INTO sections (id, institution_id, academic_year_id, department_id, name, stream_id, class_teacher_id, home_room, capacity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [$id, $inst, $yearId, $g['id'], $name, $stream, $teacher, $room, $cap]
+            );
+            if ($applyTemplate) {
+                $label = section_label($g['sort_order'], $g['code'], $name);
+                foreach (grade_template($inst, $g['id'], $stream) as $t) {
+                    db_exec(
+                        "INSERT INTO class_sections (id, institution_id, academic_year_id, department_id, subject_id, faculty_id, name, section_id) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
+                        [uuid_v4(), $inst, $yearId, $g['id'], $t['subject_id'], $label, $id]
+                    );
+                    $n++;
+                }
+            }
+        }
+        return $n;
+    });
+    json_success(['type' => 'sections', 'created' => count($valid), 'skipped' => $skipped, 'classes_created' => $classes],
+        count($valid) . " section(s) imported with {$classes} subject class(es)", 201);
+}
+
 /* ─────────────────────────── Timetable ─────────────────────────── */
 if ($type === 'timetable') {
-    require_headers($headers, ['class_id', 'day_of_week', 'start_time', 'end_time']);
+    $byName = in_array('grade_code', $headers, true);
+    require_headers($headers, $byName
+        ? ['grade_code', 'section', 'subject_code', 'day_of_week', 'period']
+        : ['class_id', 'day_of_week', 'start_time', 'end_time']);
     $errors = [];
     $valid = [];
     $classCache = [];
+    if ($byName) {
+        $yearId = active_academic_year($inst)['id'] ?? '';
+        $secs = sections_by_code($inst, $yearId);
+        $bells = [];
+        $subjectClass = [];
+        foreach (db_all("SELECT cs.id, cs.section_id, UPPER(s.code) AS code FROM class_sections cs JOIN subjects s ON s.id = cs.subject_id WHERE cs.institution_id = ? AND cs.academic_year_id = ? AND cs.section_id IS NOT NULL", [$inst, $yearId]) as $c) {
+            $subjectClass[$c['section_id'] . '|' . $c['code']] = $c['id'];
+        }
+    }
     foreach ($rows as $r) {
         $line = $r['_line'];
+        $day = strtoupper($r['day_of_week']);
+        if ($byName) {
+            $sec = $secs[strtoupper($r['grade_code']) . '|' . strtoupper($r['section'])] ?? null;
+            $classId = $sec ? ($subjectClass[$sec['id'] . '|' . strtoupper($r['subject_code'])] ?? null) : null;
+            $stage = $sec ? ($sec['stage'] ?: stage_for_rank((int) $sec['sort_order'] ?: 14)) : null;
+            if ($stage) {
+                $bells[$stage] ??= bell_for_stage($inst, $stage, $yearId)['periods'];
+            }
+            $p = $stage ? ($bells[$stage][(int) $r['period'] - 1] ?? null) : null;
+            if (!$sec) {
+                $errors["row_{$line}"] = 'unknown grade_code + section';
+                continue;
+            }
+            if (!$classId) {
+                $errors["row_{$line}"] = 'that section has no class for subject_code ' . $r['subject_code'];
+                continue;
+            }
+            if (!$p) {
+                $errors["row_{$line}"] = 'period must be a bell period number of this grade';
+                continue;
+            }
+            $r['class_id'] = $classId;
+            $r['start_time'] = $p['start_time'];
+            $r['end_time'] = $p['end_time'];
+        }
         $classId = $r['class_id'];
         $classCache[$classId] ??= (bool) find_class($classId, $inst);
-        $day = strtoupper($r['day_of_week']);
         if (!$classCache[$classId]) {
             $errors["row_{$line}"] = 'Unknown class_id';
         } elseif (!in_array($day, DAYS_OF_WEEK, true)) {
@@ -161,20 +304,33 @@ if ($type === 'timetable') {
         } elseif ($r['end_time'] <= $r['start_time']) {
             $errors["row_{$line}"] = 'end_time must be after start_time';
         } else {
-            $valid[] = [$classId, $day, $r['start_time'], $r['end_time'], ($r['room'] ?? '') ?: null];
+            $valid[] = [$line, $classId, $day, $r['start_time'], $r['end_time'], ($r['room'] ?? '') ?: null];
         }
     }
     if ($errors) {
         json_validation_error($errors, 'Import aborted: ' . count($errors) . ' invalid row(s). No data was saved.');
     }
-    with_transaction(function () use ($valid) {
-        foreach ($valid as [$classId, $day, $start, $end, $room]) {
-            db_exec(
-                "INSERT INTO schedules (id, class_id, day_of_week, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?)",
-                [uuid_v4(), $classId, $day, $start, $end, $room]
-            );
+    // Insert one by one so later rows are checked against earlier ones; any clash rolls everything back.
+    $pdo = db();
+    $pdo->beginTransaction();
+    foreach ($valid as [$line, $classId, $day, $start, $end, $room]) {
+        if ($room === null && ($home = db_val("SELECT sec.home_room FROM class_sections cs JOIN sections sec ON sec.id = cs.section_id WHERE cs.id = ?", [$classId]))) {
+            $room = $home;
         }
-    });
+        if ($clash = timetable_clash($classId, $day, $start, $end, $room)) {
+            $errors["row_{$line}"] = $clash;
+            continue;
+        }
+        db_exec(
+            "INSERT INTO schedules (id, class_id, day_of_week, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?)",
+            [uuid_v4(), $classId, $day, $start, $end, $room]
+        );
+    }
+    if ($errors) {
+        $pdo->rollBack();
+        json_validation_error($errors, 'Import aborted: ' . count($errors) . ' clashing row(s). No data was saved.');
+    }
+    $pdo->commit();
     json_success(['type' => 'timetable', 'created' => count($valid)], count($valid) . ' timetable slot(s) imported', 201);
 }
 

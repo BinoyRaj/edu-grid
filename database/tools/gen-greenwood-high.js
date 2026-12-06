@@ -36,6 +36,10 @@ const EXISTING_SUBJECT = { MATH: 'a7000000-0000-4000-8000-000000000001', PHY: 'a
 const BELOW_ROLLS = { '10C': [7], '11B': [5], '12B': [7] };
 // Homeroom attendance is recorded on the standard lead's subject section (doc §1 "Standard Lead").
 const HOMEROOM_SUBJECT = { 10: 'MATH', 11: 'PHY', 12: 'CHEM' };
+// Class teacher of every division of a standard = that standard's lead (doc §1 "Homeroom / Coordinator Role").
+const STANDARD_LEAD = { 10: 'TCH-01', 11: 'TCH-02', 12: 'TCH-03' };
+// Senior-secondary divisions all follow the Science stream (PCM + CS + English/Economics), defined in seed_stg.sql.
+const SCIENCE_STREAM = 'a9100000-0000-4000-8000-000000000001';
 
 const d = load();
 const uid = (key) => {
@@ -93,8 +97,10 @@ out.push(`-- ══════════════════════�
 `);
 
 // ── Departments & subjects (institution, academic year, SCI/HUM and Mathematics/Physics already exist in School A) ──
-insert('departments', ['id', 'institution_id', 'name', 'code'], [
-  [ids.dept['10'], INST, '10th Standard', 'STD10'], [ids.dept['11'], INST, '11th Standard', 'STD11'], [ids.dept['12'], INST, '12th Standard', 'STD12'],
+insert('departments', ['id', 'institution_id', 'name', 'code', 'kind', 'stage', 'sort_order'], [
+  [ids.dept['10'], INST, '10th Standard', 'STD10', 'GRADE', 'SECONDARY', 12],
+  [ids.dept['11'], INST, '11th Standard', 'STD11', 'GRADE', 'SENIOR_SECONDARY', 13],
+  [ids.dept['12'], INST, '12th Standard', 'STD12', 'GRADE', 'SENIOR_SECONDARY', 14],
 ]);
 const subjDept = (code) => (code === 'ENG' || code === 'ECON' ? ids.dept.HUM : ids.dept.SCI);
 const credits = { MATH: 4, PHY: 4, CHEM: 4, CS: 4, ENG: 2, ECON: 2 };
@@ -112,17 +118,34 @@ insert('faculty_profiles', ['id', 'user_id', 'department_id', 'employee_id'],
 insert('student_profiles', ['id', 'user_id', 'department_id', 'enrollment_number', 'batch'],
   d.students.map((s) => [ids.studentProfile[s.id], ids.studentUser[s.id], ids.dept[s.standard], s.id, s.division]));
 
+// ── Sections (one per division: class teacher + fixed home room + stream for 11th/12th) ─────────
+for (const [std, t] of Object.entries(STANDARD_LEAD)) if (!ids.teacherProfile[t]) fail(`standard lead ${t} for ${std} not in teachers`);
+const divisionId = (div) => uid(`division:${div}`);
+insert('sections', ['id', 'institution_id', 'academic_year_id', 'department_id', 'name', 'stream_id', 'class_teacher_id', 'home_room', 'capacity'],
+  DIVISIONS.map((div) => [divisionId(div), INST, ids.year, ids.dept[stdOf(div)], div.slice(2), stdOf(div) === '10' ? null : SCIENCE_STREAM,
+    ids.teacherProfile[STANDARD_LEAD[stdOf(div)]], `Class ${div}`, 40]));
+
+// ── Bell schedule (the six faculty-led periods, same for Secondary & Senior Secondary) ──
+const bell = [...new Map(d.timetable.map((t) => [`${t.start}|${t.end}`, [t.start, t.end]])).values()].sort((x, y) => x[0].localeCompare(y[0]));
+insert('bell_periods', ['id', 'institution_id', 'stage', 'period_no', 'label', 'start_time', 'end_time'],
+  ['SECONDARY', 'SENIOR_SECONDARY'].flatMap((stage) => bell.map(([st, en], i) => [uid(`bell:${stage}:${i + 1}`), INST, stage, i + 1, null, st, en])));
+
+// ── Subject templates: the doc's weekly minimum per subject (doc §1: core 3–4, ENG/ECON 1–2) ──
+const PERIODS_PER_WEEK = { MATH: 3, PHY: 3, CHEM: 3, CS: 3, ENG: 1, ECON: 1 };
+insert('grade_subjects', ['id', 'institution_id', 'department_id', 'stream_id', 'subject_id', 'periods_per_week'],
+  ['10', '11', '12'].flatMap((std) => SUBJECTS.map((code) => [uid(`template:${std}:${code}`), INST, ids.dept[std], std === '10' ? null : SCIENCE_STREAM, ids.subject[code], PERIODS_PER_WEEK[code]])));
+
 // ── Class sections (division × subject) & enrollments ─────────────────────────
 const secRows = []; const enrollRows = [];
 for (const div of DIVISIONS) {
   for (const code of SUBJECTS) {
-    secRows.push([ids.section(div, code), INST, ids.year, ids.dept[stdOf(div)], ids.subject[code], ids.teacherProfile[d.teacherOf[code]], div]);
+    secRows.push([ids.section(div, code), INST, ids.year, ids.dept[stdOf(div)], ids.subject[code], ids.teacherProfile[d.teacherOf[code]], div, divisionId(div)]);
   }
   for (const s of d.students.filter((x) => x.division === div)) {
     for (const code of SUBJECTS) enrollRows.push([uid(`enroll:${s.id}:${code}`), ids.studentProfile[s.id], ids.section(div, code)]);
   }
 }
-insert('class_sections', ['id', 'institution_id', 'academic_year_id', 'department_id', 'subject_id', 'faculty_id', 'name'], secRows);
+insert('class_sections', ['id', 'institution_id', 'academic_year_id', 'department_id', 'subject_id', 'faculty_id', 'name', 'section_id'], secRows);
 insert('enrollments', ['id', 'student_id', 'class_id'], enrollRows);
 
 // ── Timetable (faculty-led periods only; Lab/Lib/Study/PE are not class sections) ──
@@ -217,4 +240,4 @@ insert('assignments', ['id', 'class_id', 'title', 'description', 'due_date', 'fi
 
 const file = path.resolve(__dirname, '..', 'seed_greenwood_high.sql');
 fs.writeFileSync(file, out.join('\n'));
-console.log(`Wrote ${path.relative(process.cwd(), file)}: ${userRows.length} users, ${secRows.length} sections, ${enrollRows.length} enrollments, ${d.timetable.length} schedule slots, ${attRows.length} attendance rows, ${examRows.length} exams, ${markRows.length} marks, ${d.homework.length} assignments`);
+console.log(`Wrote ${path.relative(process.cwd(), file)}: ${userRows.length} users, ${secRows.length} subject classes, ${DIVISIONS.length} sections, ${enrollRows.length} enrollments, ${d.timetable.length} schedule slots, ${attRows.length} attendance rows, ${examRows.length} exams, ${markRows.length} marks, ${d.homework.length} assignments`);

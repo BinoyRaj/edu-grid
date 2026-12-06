@@ -14,6 +14,9 @@ uploads/*
 *.sqlite-*
 *.db
 
+# Generated large-scale demo seed (node database/tools/gen-scale.js)
+database/seed_scale.sql
+
 # PHP / Composer (if ever added)
 vendor/
 

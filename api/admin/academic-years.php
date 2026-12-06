@@ -6,7 +6,9 @@
  *   POST  { name, start_date, end_date, activate?=true }
  *         Creates the year; when activate=true it becomes the ONLY active year (transaction).
  *   PATCH { id, action: "activate" }
- *   PATCH { id, action: "clone_classes", source_year_id? }   copy class_sections (no attendance/marks)
+ *   PATCH { id, action: "clone_classes", source_year_id?, include_timetable? }
+ *         copy sections (class teacher, home room, stream) + class_sections (no attendance/marks);
+ *         include_timetable=true also copies each class's timetable slots
  *   PATCH { action: "promote", from_class_id, to_class_id, student_ids?[] }  bulk-promote (enroll) students
  *   PATCH { id, action: "update", name?, start_date?, end_date? }
  *
@@ -107,9 +109,29 @@ switch ($action) {
         }
         $source = find_year($sourceId, $inst);
 
-        $created = with_transaction(function () use ($source, $target, $inst) {
+        $withSlots = to_bool($in['include_timetable'] ?? false);
+        $sectionsCloned = 0;
+        $created = with_transaction(function () use ($source, $target, $inst, $withSlots, &$sectionsCloned) {
+            // Sections first (same grade + name), so cloned classes keep their section.
+            $secMap = [];
+            foreach (db_all("SELECT * FROM sections WHERE institution_id = ? AND academic_year_id = ?", [$inst, $source['id']]) as $sec) {
+                $existing = db_val(
+                    "SELECT id FROM sections WHERE academic_year_id = ? AND department_id = ? AND name = ?",
+                    [$target['id'], $sec['department_id'], $sec['name']]
+                );
+                if (!$existing) {
+                    $existing = uuid_v4();
+                    db_exec(
+                        "INSERT INTO sections (id, institution_id, academic_year_id, department_id, name, stream_id, class_teacher_id, home_room, capacity)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [$existing, $inst, $target['id'], $sec['department_id'], $sec['name'], $sec['stream_id'], $sec['class_teacher_id'], $sec['home_room'], $sec['capacity']]
+                    );
+                    $sectionsCloned++;
+                }
+                $secMap[$sec['id']] = $existing;
+            }
             $classes = db_all(
-                "SELECT id, department_id, subject_id, faculty_id, name FROM class_sections
+                "SELECT id, department_id, subject_id, faculty_id, name, section_id FROM class_sections
                  WHERE institution_id = ? AND academic_year_id = ?",
                 [$inst, $source['id']]
             );
@@ -126,11 +148,17 @@ switch ($action) {
                 }
                 $newId = uuid_v4();
                 db_exec(
-                    "INSERT INTO class_sections (id, institution_id, academic_year_id, department_id, subject_id, faculty_id, name)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    [$newId, $inst, $target['id'], $c['department_id'], $c['subject_id'], $c['faculty_id'], $c['name']]
+                    "INSERT INTO class_sections (id, institution_id, academic_year_id, department_id, subject_id, faculty_id, name, section_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [$newId, $inst, $target['id'], $c['department_id'], $c['subject_id'], $c['faculty_id'], $c['name'], $c['section_id'] ? ($secMap[$c['section_id']] ?? null) : null]
                 );
                 $map[$c['id']] = $newId;
+                if ($withSlots) {
+                    foreach (db_all("SELECT day_of_week, start_time, end_time, room FROM schedules WHERE class_id = ?", [$c['id']]) as $sl) {
+                        db_exec("INSERT INTO schedules (id, class_id, day_of_week, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?)",
+                            [uuid_v4(), $newId, $sl['day_of_week'], $sl['start_time'], $sl['end_time'], $sl['room']]);
+                    }
+                }
             }
             return $map;
         });
@@ -140,6 +168,7 @@ switch ($action) {
             'target_year_id' => $target['id'],
             'class_map'      => $created,
             'cloned'         => count($created),
+            'sections_cloned' => $sectionsCloned,
         ], count($created) . " class section(s) cloned from {$source['name']} to {$target['name']}");
 
     case 'copy_calendar':

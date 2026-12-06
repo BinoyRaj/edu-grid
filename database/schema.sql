@@ -54,6 +54,9 @@ CREATE TABLE departments (
     institution_id VARCHAR(36) NOT NULL,
     name VARCHAR(255) NOT NULL,
     code VARCHAR(50) NOT NULL,
+    kind VARCHAR(12) NOT NULL DEFAULT 'DEPARTMENT', -- DEPARTMENT (subject group) | GRADE (LKG … 12)
+    stage VARCHAR(20) NULL,       -- grades only: PRE_PRIMARY | PRIMARY | MIDDLE | SECONDARY | SENIOR_SECONDARY
+    sort_order INT NOT NULL DEFAULT 0, -- grades only: LKG=1, UKG=2, Grade 1=3 … Grade 12=14
     UNIQUE KEY uq_dept_code (institution_id, code),
     INDEX idx_dept_inst (institution_id),
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
@@ -106,6 +109,37 @@ CREATE TABLE subjects (
     FOREIGN KEY (department_id) REFERENCES departments(id)
 );
 
+-- Senior-secondary streams (Science, Commerce, Humanities …); a Grade 11/12 section belongs to one.
+CREATE TABLE streams (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    UNIQUE KEY uq_stream_code (institution_id, code), INDEX idx_stream_inst (institution_id),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- A section is one group of students in a grade for a year (e.g. Grade 10 · A): it has a class
+-- teacher and a fixed home room. Subject classes (class_sections) hang off it via section_id.
+CREATE TABLE sections (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    academic_year_id VARCHAR(36) NOT NULL,
+    department_id VARCHAR(36) NOT NULL,      -- the grade (departments.kind = 'GRADE')
+    name VARCHAR(20) NOT NULL,               -- section letter / label: 'A', 'B' …
+    stream_id VARCHAR(36) NULL,              -- senior secondary only
+    class_teacher_id VARCHAR(36) NULL,       -- faculty_profiles.id
+    home_room VARCHAR(50) NULL,
+    capacity INT NULL,
+    UNIQUE KEY uq_section (academic_year_id, department_id, name),
+    INDEX idx_section_inst_year (institution_id, academic_year_id),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
+    FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+    FOREIGN KEY (department_id) REFERENCES departments(id),
+    FOREIGN KEY (stream_id) REFERENCES streams(id) ON DELETE SET NULL,
+    FOREIGN KEY (class_teacher_id) REFERENCES faculty_profiles(id) ON DELETE SET NULL
+);
+
 CREATE TABLE class_sections (
     id VARCHAR(36) PRIMARY KEY,
     institution_id VARCHAR(36) NOT NULL,
@@ -114,11 +148,14 @@ CREATE TABLE class_sections (
     subject_id VARCHAR(36) NOT NULL,
     faculty_id VARCHAR(36) NULL,
     name VARCHAR(100) NOT NULL, -- e.g. 'Grade 10 - A'
+    section_id VARCHAR(36) NULL,  -- sections.id (NULL = not yet organised into a section)
     INDEX idx_cs_inst_year (institution_id, academic_year_id),
+    INDEX idx_cs_section (section_id),
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
     FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
     FOREIGN KEY (department_id) REFERENCES departments(id),
     FOREIGN KEY (subject_id) REFERENCES subjects(id),
+    FOREIGN KEY (section_id) REFERENCES sections(id) ON DELETE SET NULL,
     FOREIGN KEY (faculty_id) REFERENCES faculty_profiles(id) ON DELETE SET NULL
 );
 
@@ -337,4 +374,45 @@ CREATE TABLE calendar_settings (
     first_off_saturday DATE NULL, -- anchor: this Saturday is off, then every other one
     block_attendance_when_closed BOOLEAN DEFAULT TRUE, -- weekly-off days (Sun / off Saturdays)
     FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- Bell schedule: the periods of a school day, per stage (KG runs a half day).
+CREATE TABLE bell_periods (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    stage VARCHAR(20) NOT NULL,          -- PRE_PRIMARY | PRIMARY | MIDDLE | SECONDARY | SENIOR_SECONDARY
+    period_no INT NOT NULL,              -- 1, 2, 3 …
+    label VARCHAR(30) NULL,              -- optional, e.g. 'Assembly'
+    start_time VARCHAR(10) NOT NULL,
+    end_time VARCHAR(10) NOT NULL,
+    UNIQUE KEY uq_bell (institution_id, stage, period_no),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- Subject template per grade (and stream for 11–12): which subjects a section studies and how often.
+CREATE TABLE grade_subjects (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    department_id VARCHAR(36) NOT NULL,  -- the grade
+    stream_id VARCHAR(36) NULL,          -- NULL = every section of the grade
+    subject_id VARCHAR(36) NOT NULL,
+    periods_per_week INT NOT NULL DEFAULT 1,
+    INDEX idx_gs_grade (department_id),
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
+    FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE,
+    FOREIGN KEY (stream_id) REFERENCES streams(id) ON DELETE CASCADE,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE CASCADE
+);
+
+CREATE TABLE timetable_settings (
+    institution_id VARCHAR(36) PRIMARY KEY,
+    max_teacher_periods INT NOT NULL DEFAULT 30, -- weekly load limit flagged by the setup checks
+    include_saturday BOOLEAN DEFAULT FALSE,                        -- timetable grids show a Saturday column
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+
+-- Applied incremental migrations (database/migrations/*); a fresh install marks them all applied.
+CREATE TABLE schema_migrations (
+    id VARCHAR(100) PRIMARY KEY,
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
