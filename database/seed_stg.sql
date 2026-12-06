@@ -1,7 +1,8 @@
 -- ════════════════════════════════════════════════════════════════════
 -- Edu-Grid LMS — STG / E2E seed (docs/E2E_TESTING.md §1)
 --
--- School A "Greenwood International School" (ENTERPRISE, all modules ON)
+-- School A "Greenwood International School" (ENTERPRISE, all modules ON) — the Greenwood High School
+--   dataset (docs/greenwood_high_school_test_dataset.md) is loaded INTO this school by seed_greenwood_high.sql
 -- School B "Riverside Public School"        (STARTER, add-ons OFF, notices ON)
 --
 -- Every account's password is:  TestPass@123
@@ -48,8 +49,8 @@ INSERT INTO departments (id, institution_id, name, code) VALUES
 ('b6000000-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'General Studies', 'GEN');
 
 INSERT INTO subjects (id, institution_id, department_id, name, code, credits) VALUES
-('a7000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'a6000000-0000-4000-8000-000000000001', 'Mathematics', 'MATH10', 4),
-('a7000000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', 'a6000000-0000-4000-8000-000000000001', 'Physics', 'PHY10', 4),
+('a7000000-0000-4000-8000-000000000001', '11111111-1111-4111-8111-111111111111', 'a6000000-0000-4000-8000-000000000001', 'Mathematics', 'MATH', 4),
+('a7000000-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', 'a6000000-0000-4000-8000-000000000001', 'Physics', 'PHY', 4),
 ('a7000000-0000-4000-8000-000000000003', '11111111-1111-4111-8111-111111111111', 'a6000000-0000-4000-8000-000000000002', 'English Literature', 'ENG10', 3),
 ('b7000000-0000-4000-8000-000000000001', '22222222-2222-4222-8222-222222222222', 'b6000000-0000-4000-8000-000000000001', 'English', 'ENG5', 3);
 

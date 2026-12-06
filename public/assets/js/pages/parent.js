@@ -1,9 +1,11 @@
 /** Parent portal: linked children's attendance, results, timetable, library, transport, hostel + Fees. */
 import { get } from '../api.js';
 import { h, card, stat, fmt, badge, dataTable, statusBadge, emptyState, errorBox } from '../ui.js';
+import { closedBanner, upcomingBreaksCard } from '../calendar-widgets.js';
+import { renderCalendar } from './calendar.js';
 import { bootLayout, tierAtLeast } from '../layout.js';
 import {
-  noticesWidget, loadEngagement, timetableGrid, resultsTable, attendanceBreakdown, libraryList,
+  noticesWidget, loadEngagement, timetableViews, resultsTable, attendanceBreakdown, libraryList,
   transportCard, hostelCard, assignmentsList, lowAttendanceAlert,
 } from '../widgets.js';
 
@@ -37,9 +39,10 @@ function withChild(renderFn) {
 }
 
 async function renderOverview(root, ctx, d) {
-  const eng = await loadEngagement(ctx.modules);
+  const [eng, closed, breaks] = await Promise.all([loadEngagement(ctx.modules), closedBanner(), upcomingBreaksCard()]);
   const next = d.upcoming_exams?.[0];
   root.append(
+    closed,
     h('div', { class: 'card flex items-center gap-4 p-5', id: 'child-summary' },
       h('div', { class: 'grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-brand-500 to-violet-500 text-lg font-bold text-white' }, fmt.initials(d.student.name)),
       h('div', {}, h('h2', { class: 'text-lg font-semibold text-slate-900', id: 'child-name' }, d.student.name),
@@ -57,7 +60,7 @@ async function renderOverview(root, ctx, d) {
       h('div', { class: 'space-y-6 lg:col-span-2' },
         card({ title: 'Recent results', bodyClass: '', body: resultsTable(d.results.slice(0, 5)) }),
         d.modules.library ? card({ title: 'Library due dates', body: libraryList(d.library) }) : null),
-      h('div', { class: 'space-y-6' }, eng.notices ? noticesWidget(eng.notices) : null)),
+      h('div', { class: 'space-y-6' }, breaks, eng.notices ? noticesWidget(eng.notices) : null)),
   );
 }
 
@@ -87,9 +90,10 @@ bootLayout({
   roles: ['PARENT'],
   sections: [
     { id: 'overview', label: 'Overview', icon: 'home', title: "My Child's Dashboard", render: withChild(renderOverview) },
+    { id: 'calendar', label: 'Academic Calendar', icon: 'calendar', title: 'Academic Calendar', render: renderCalendar },
     { id: 'attendance', label: 'Attendance', icon: 'check', render: withChild((r, c, d) => r.append(card({ title: 'Attendance', subtitle: `Overall ${fmt.pct(d.attendance.percentage)}`, id: 'attendance-card', body: attendanceBreakdown(d.attendance) }))) },
     { id: 'results', label: 'Results', icon: 'chart', render: withChild((r, c, d) => r.append(card({ title: 'Exam results', subtitle: 'Including archived academic years', bodyClass: '', body: resultsTable(d.results) }))) },
-    { id: 'timetable', label: 'Timetable', icon: 'calendar', render: withChild((r, c, d) => r.append(card({ title: 'Weekly timetable', body: timetableGrid(d.timetable) }))) },
+    { id: 'timetable', label: 'Timetable', icon: 'calendar', render: withChild((r, c, d) => r.append(card({ title: 'Weekly timetable', body: timetableViews(d.timetable, { showFaculty: true, showClass: false }) }))) },
     { id: 'assignments', label: 'Assignments', icon: 'clipboard', module: 'assignments', render: withChild((r, c, d) => r.append(card({ title: 'Assignments', body: assignmentsList(d.assignments) }))) },
     { id: 'library', label: 'Library', icon: 'book', module: 'library', render: withChild((r, c, d) => r.append(card({ title: 'Library books', subtitle: 'Due-date countdown', body: libraryList(d.library) }))) },
     { id: 'transport', label: 'Transport', icon: 'bus', module: 'transport', render: withChild((r, c, d) => r.append(transportCard(d.transport))) },

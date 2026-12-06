@@ -69,10 +69,11 @@ export async function bootLayout({ roles, sections, subtitle }) {
     h('main', { class: 'mx-auto max-w-7xl px-4 pb-16 pt-6 sm:px-6 lg:px-10 lg:pt-10' },
       h('div', { class: 'mb-6 flex flex-wrap items-end justify-between gap-3' },
         h('div', {}, pageTitle, pageSub),
-        h('div', { class: 'hidden text-right text-sm text-slate-500 sm:block' }, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
+        h('div', { class: 'hidden items-center gap-2 rounded-full bg-white/70 px-3.5 py-1.5 text-sm font-medium text-slate-600 ring-1 ring-inset ring-white sm:inline-flex' }, h('span', { class: 'live-dot h-1.5 w-1.5 rounded-full bg-emerald-500 text-emerald-500', 'aria-hidden': 'true' }), new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
       content));
 
-  app.replaceChildren(sidebar, backdrop, main);
+  const mesh = h('div', { class: 'mesh', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+  app.replaceChildren(mesh, sidebar, backdrop, main);
 
   // ── Sidebar toggle (mobile) ──
   const setOpen = (open) => {

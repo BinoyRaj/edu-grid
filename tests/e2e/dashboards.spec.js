@@ -203,7 +203,7 @@ test.describe('Admin (School A)', () => {
   test('people search finds a student; no XSS from stored data', async ({ page }) => {
     await uiLogin(page, USERS.adminA, DASHBOARDS.adminA);
     await page.click('#nav-people');
-    await page.fill('#people-search', 'Aarav');
+    await page.fill('#people-search', 'Aarav Patel'); // 'Aarav' alone also matches dataset student Aarav Sharma (same school)
     await expect(page.locator('#people-table')).toContainText('Aarav Patel');
     await expect(page.locator('#people-table tbody tr')).toHaveCount(1);
   });

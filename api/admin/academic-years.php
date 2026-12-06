@@ -10,6 +10,7 @@
  *   PATCH { action: "promote", from_class_id, to_class_id, student_ids?[] }  bulk-promote (enroll) students
  *   PATCH { id, action: "update", name?, start_date?, end_date? }
  *
+ * copy_calendar (PATCH action) copies the calendar into another year shifted by whole years.
  * Clone & promote are part of the Rollover Wizard (Growth plan and above).
  */
 declare(strict_types=1);
@@ -140,6 +141,34 @@ switch ($action) {
             'class_map'      => $created,
             'cloned'         => count($created),
         ], count($created) . " class section(s) cloned from {$source['name']} to {$target['name']}");
+
+    case 'copy_calendar':
+        require_tier('GROWTH', 'The Academic Year Rollover Wizard');
+        $target = find_year((string) ($in['id'] ?? ''), $inst);
+        $source = find_year((string) ($in['source_year_id'] ?? ''), $inst);
+        if ($source['id'] === $target['id']) {
+            json_validation_error(['source_year_id' => 'Choose a different source academic year']);
+        }
+        // Shift every event by the whole-year difference between the two years' start dates.
+        $shift = (int) substr($target['start_date'], 0, 4) - (int) substr($source['start_date'], 0, 4);
+        $copied = with_transaction(function () use ($source, $target, $inst, $shift) {
+            $n = 0;
+            foreach (db_all("SELECT * FROM calendar_events WHERE institution_id = ? AND academic_year_id = ?", [$inst, $source['id']]) as $e) {
+                $s = date('Y-m-d', strtotime("{$e['start_date']} {$shift} year"));
+                $en = date('Y-m-d', strtotime("{$e['end_date']} {$shift} year"));
+                if ($s < $target['start_date'] || $en > $target['end_date']) {
+                    continue;
+                }
+                if (db_val("SELECT id FROM calendar_events WHERE institution_id = ? AND academic_year_id = ? AND type = ? AND title = ? AND start_date = ? AND COALESCE(department_id,'') = ?", [$inst, $target['id'], $e['type'], $e['title'], $s, $e['department_id'] ?? ''])) {
+                    continue;
+                }
+                db_exec("INSERT INTO calendar_events (id, institution_id, academic_year_id, department_id, type, title, description, start_date, end_date, classes_held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [uuid_v4(), $inst, $target['id'], $e['department_id'], $e['type'], $e['title'], $e['description'], $s, $en, $e['classes_held']]);
+                $n++;
+            }
+            return $n;
+        });
+        json_success(['copied' => $copied], "{$copied} calendar event(s) copied to {$target['name']} — review the dates, moving holidays need adjusting");
 
     case 'promote':
         require_tier('GROWTH', 'The Academic Year Rollover Wizard');

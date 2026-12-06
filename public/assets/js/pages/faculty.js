@@ -1,15 +1,19 @@
 /** Faculty dashboard: attendance, marks entry, assignments, timetable. */
 import { get, post, upload, del, ApiError } from '../api.js';
 import { h, card, stat, dataTable, formModal, toast, badge, fmt, icon, emptyState, confirmDialog, options, errorBox, toFormData } from '../ui.js';
+import { closedBanner, upcomingBreaksCard } from '../calendar-widgets.js';
+import { renderCalendar } from './calendar.js';
 import { bootLayout } from '../layout.js';
-import { birthdayCard, birthdaysWidget, noticesWidget, loadEngagement, timetableGrid, todaysClasses } from '../widgets.js';
+import { soleSubject, timetableViews, birthdayCard, birthdaysWidget, noticesWidget, loadEngagement, todaysClasses } from '../widgets.js';
 
 const STATUSES = ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED'];
 
 async function renderOverview(root, ctx) {
-  const [data, eng] = await Promise.all([get('faculty/classes'), loadEngagement(ctx.modules)]);
+  const [data, eng, closed, breaks] = await Promise.all([get('faculty/classes'), loadEngagement(ctx.modules), closedBanner(), upcomingBreaksCard()]);
   const totalStudents = data.classes.reduce((s, c) => s + c.student_count, 0);
+  const one = soleSubject(data.classes);   // a one-subject teacher doesn't need the subject repeated everywhere
   root.append(
+    closed,
     eng.birthdays?.is_my_birthday ? birthdayCard(ctx.me.user.name) : null,
     h('div', { class: 'grid grid-cols-2 gap-4 lg:grid-cols-4' },
       stat('My classes', data.classes.length, { iconName: 'building', tone: 'brand' }),
@@ -21,7 +25,7 @@ async function renderOverview(root, ctx) {
         card({
           title: 'My classes', subtitle: data.academic_year ? `Academic year ${data.academic_year.name}` : '', id: 'my-classes',
           body: data.classes.length ? h('div', { class: 'grid gap-3 sm:grid-cols-2' }, data.classes.map((c) => h('div', { class: 'rounded-2xl bg-white p-4 ring-1 ring-slate-100' },
-            h('div', { class: 'text-sm font-semibold text-slate-900' }, `${c.name} · ${c.subject_name}`),
+            h('div', { class: 'text-sm font-semibold text-slate-900' }, one ? c.name : `${c.name} · ${c.subject_name}`),
             h('div', { class: 'text-xs text-slate-500' }, `${c.student_count} students · ${c.department_name}`),
             h('div', { class: 'mt-3 flex gap-2' },
               h('a', { href: `#/attendance?class=${c.id}`, class: 'btn-soft' }, 'Attendance'),
@@ -33,7 +37,8 @@ async function renderOverview(root, ctx) {
             { label: 'Student', key: 'name' }, { label: 'Class', key: 'class_label' }, { label: 'Attendance', render: (r) => badge(fmt.pct(r.percentage), 'red') }] }),
         })),
       h('div', { class: 'space-y-6' },
-        todaysClasses(data.timetable),
+        todaysClasses(data.timetable, { hideSubject: one }),
+        breaks,
         eng.birthdays ? birthdaysWidget(eng.birthdays) : null,
         eng.notices ? noticesWidget(eng.notices) : null)),
   );
@@ -43,7 +48,7 @@ async function renderAttendance(root) {
   const data = await get('faculty/classes');
   if (!data.classes.length) { root.append(card({ body: emptyState('No classes assigned to you this year.', 'building') })); return; }
   const preselect = new URLSearchParams(window.location.hash.split('?')[1] || '').get('class');
-  const classSel = h('select', { id: 'att-class', class: 'input' }, data.classes.map((c) => h('option', { value: c.id, selected: c.id === preselect }, `${c.name} · ${c.subject_name}`)));
+  const classSel = h('select', { id: 'att-class', class: 'input' }, data.classes.map((c) => h('option', { value: c.id, selected: c.id === preselect }, soleSubject(data.classes) ? c.name : `${c.name} · ${c.subject_name}`)));
   const dateInput = h('input', { type: 'date', id: 'att-date', class: 'input', value: fmt.today(), max: fmt.today() });
   const rosterEl = h('div', { id: 'att-roster' });
   const saveBtn = h('button', { type: 'button', class: 'btn-primary', id: 'att-save' }, icon('check'), 'Save attendance');
@@ -100,7 +105,7 @@ async function renderAttendance(root) {
 async function renderMarks(root) {
   const exams = (await get('faculty/marks')).items;
   if (!exams.length) { root.append(card({ body: emptyState('No exams for your classes yet. Exams are created by the institution admin.', 'clipboard') })); return; }
-  const examSel = h('select', { id: 'marks-exam', class: 'input' }, exams.map((e) => h('option', { value: e.id }, `${e.name} · ${e.subject_name} (${e.class_name}) — ${fmt.date(e.exam_date)}${e.year_is_active ? '' : ' [archived]'}`)));
+  const examSel = h('select', { id: 'marks-exam', class: 'input' }, exams.map((e) => h('option', { value: e.id }, `${e.name} · ${soleSubject(exams) ? e.class_name : `${e.subject_name} (${e.class_name})`} — ${fmt.date(e.exam_date)}${e.year_is_active ? '' : ' [archived]'}`)));
   const body = h('div', { id: 'marks-roster' });
   const errorEl = h('div', { id: 'marks-error', class: 'alert-error', role: 'alert', hidden: true });
   const saveBtn = h('button', { type: 'button', class: 'btn-primary', id: 'marks-save' }, icon('check'), 'Save marks');
@@ -167,7 +172,7 @@ async function renderAssignments(root, ctx) {
   const post_ = () => formModal({
     title: 'Post assignment', id: 'assignment-form', submitText: 'Post', successMessage: 'Assignment posted',
     fields: [
-      { name: 'class_id', label: 'Class', type: 'select', required: true, full: true, placeholder: 'Choose…', options: options(classes.classes, 'id', (c) => `${c.name} · ${c.subject_name}`) },
+      { name: 'class_id', label: 'Class', type: 'select', required: true, full: true, placeholder: 'Choose…', options: options(classes.classes, 'id', (c) => (soleSubject(classes.classes) ? c.name : `${c.name} · ${c.subject_name}`)) },
       { name: 'title', label: 'Title', required: true, full: true },
       { name: 'description', label: 'Instructions', type: 'textarea', full: true },
       { name: 'due_date', label: 'Due', type: 'datetime-local', required: true },
@@ -179,7 +184,7 @@ async function renderAssignments(root, ctx) {
     id: 'assignments-card', title: 'Assignments', bodyClass: '',
     actions: h('button', { type: 'button', class: 'btn-primary', id: 'assignment-add-btn', onclick: post_, disabled: !classes.classes.length }, icon('plus'), 'Post assignment'),
     body: dataTable({ rows: list.items, empty: 'No assignments posted yet.', emptyIcon: 'clipboard', columns: [
-      { label: 'Title', render: (a) => h('div', {}, h('div', { class: 'font-medium text-slate-900' }, a.title), h('div', { class: 'text-xs text-slate-500' }, `${a.subject_name} · ${a.class_name}`)) },
+      { label: 'Title', render: (a) => h('div', {}, h('div', { class: 'font-medium text-slate-900' }, a.title), h('div', { class: 'text-xs text-slate-500' }, soleSubject(list.items) ? a.class_name : `${a.subject_name} · ${a.class_name}`)) },
       { label: 'Due', render: (a) => fmt.datetime(a.due_date) },
       { label: 'File', render: (a) => (a.file_url ? h('a', { href: a.file_url, target: '_blank', rel: 'noopener', class: 'font-medium text-brand-600 hover:underline' }, 'View') : '—') },
       { label: '', render: (a) => h('button', { type: 'button', class: 'btn-icon btn-ghost text-rose-600', 'aria-label': 'Delete assignment', onclick: async () => {
@@ -191,13 +196,14 @@ async function renderAssignments(root, ctx) {
 
 async function renderTimetable(root) {
   const data = await get('faculty/classes');
-  root.append(card({ title: 'My weekly timetable', body: timetableGrid(data.timetable) }));
+  root.append(card({ title: 'My weekly timetable', body: timetableViews(data.timetable, { hideSubject: soleSubject(data.classes) }) }));
 }
 
 bootLayout({
   roles: ['FACULTY'],
   sections: [
     { id: 'overview', label: 'Overview', icon: 'home', title: 'Dashboard', render: renderOverview },
+    { id: 'calendar', label: 'Academic Calendar', icon: 'calendar', title: 'Academic Calendar', render: renderCalendar },
     { id: 'attendance', label: 'Attendance', icon: 'check', render: renderAttendance },
     { id: 'marks', label: 'Marks Entry', icon: 'chart', render: renderMarks },
     { id: 'assignments', label: 'Assignments', icon: 'clipboard', module: 'assignments', render: renderAssignments },

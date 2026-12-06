@@ -1,6 +1,7 @@
 /** Shared dashboard widgets: Birthday Spotlight, Notice Board, alerts, timetable. */
 import { get } from './api.js';
-import { h, icon, card, fmt, emptyState, badge, dataTable } from './ui.js';
+import { h, icon, card, fmt, emptyState, badge, dataTable, segmented } from './ui.js';
+import { weekTimetable } from './timetable-week.js';
 
 const DAY_ORDER = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
@@ -59,7 +60,10 @@ export function lowAttendanceAlert(pct) {
       h('p', {}, `Attendance is ${fmt.pct(pct)}, below the required 75%. Please attend classes regularly.`)));
 }
 
-export function timetableGrid(slots, { id = 'timetable' } = {}) {
+/** True when everything listed is the same single subject (a one-subject teacher). */
+export const soleSubject = (items) => new Set((items || []).map((i) => i.subject_name)).size <= 1;
+
+export function timetableGrid(slots, { id = 'timetable', hideSubject = false } = {}) {
   if (!slots?.length) return h('div', { id }, emptyState('No timetable published yet.', 'calendar'));
   const today = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][new Date().getDay()];
   return h('div', { id, class: 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3' }, DAY_ORDER.filter((d) => slots.some((s) => s.day_of_week === d)).map((d) =>
@@ -70,18 +74,26 @@ export function timetableGrid(slots, { id = 'timetable' } = {}) {
       h('ul', { class: 'space-y-2' }, slots.filter((s) => s.day_of_week === d).map((s) => h('li', { class: 'flex gap-3 rounded-xl bg-white/80 p-2.5 ring-1 ring-slate-100' },
         h('div', { class: 'w-24 shrink-0 text-xs font-semibold text-brand-700' }, `${s.start_time} – ${s.end_time}`),
         h('div', { class: 'min-w-0 text-sm' },
-          h('div', { class: 'truncate font-medium text-slate-800' }, s.subject_name),
-          h('div', { class: 'truncate text-xs text-slate-500' }, [s.class_name, s.room, s.faculty_name].filter(Boolean).join(' · ')))))))));
+          h('div', { class: 'truncate font-medium text-slate-800' }, hideSubject ? s.class_name : s.subject_name),
+          h('div', { class: 'truncate text-xs text-slate-500' }, [hideSubject ? null : s.class_name, s.room, s.faculty_name].filter(Boolean).join(' · ')))))))));
 }
 
-export function todaysClasses(slots) {
+/** Weekly grid (days × periods, week navigation) with the classic by-day cards one tab away. */
+export function timetableViews(slots, opts = {}) {
+  const wrap = h('div', { class: 'space-y-4' });
+  const show = (v) => wrap.replaceChildren(segmented([{ id: 'tt-v-week', value: 'week', label: 'Week grid' }, { id: 'tt-v-day', value: 'day', label: 'By day' }], v, show, { id: 'tt-views' }), v === 'week' ? weekTimetable(slots, opts) : timetableGrid(slots, { hideSubject: opts.hideSubject }));
+  show('week');
+  return wrap;
+}
+
+export function todaysClasses(slots, { hideSubject = false } = {}) {
   const today = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'][new Date().getDay()];
   const list = (slots || []).filter((s) => s.day_of_week === today);
   return card({
     id: 'todays-classes', title: "Today's Classes", subtitle: fmt.title(today),
     body: list.length ? h('ul', { class: 'space-y-2' }, list.map((s) => h('li', { class: 'flex items-center gap-3 rounded-xl bg-slate-50 p-3' },
       h('div', { class: 'grid h-10 w-10 place-items-center rounded-xl bg-white text-brand-600 ring-1 ring-slate-100' }, icon('clock')),
-      h('div', { class: 'min-w-0 flex-1' }, h('div', { class: 'text-sm font-semibold' }, s.subject_name), h('div', { class: 'text-xs text-slate-500' }, [s.class_name, s.room].filter(Boolean).join(' · '))),
+      h('div', { class: 'min-w-0 flex-1' }, h('div', { class: 'text-sm font-semibold' }, hideSubject ? s.class_name : s.subject_name), h('div', { class: 'text-xs text-slate-500' }, [hideSubject ? null : s.class_name, s.room].filter(Boolean).join(' · '))),
       h('div', { class: 'text-xs font-semibold text-slate-600' }, `${s.start_time}–${s.end_time}`))))
       : emptyState('No classes scheduled today.', 'calendar'),
   });

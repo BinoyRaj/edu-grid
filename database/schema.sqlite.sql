@@ -308,3 +308,31 @@ CREATE TABLE login_attempts (
     attempted_at DATETIME NOT NULL
 );
 CREATE INDEX idx_login_attempts ON login_attempts (ip_address, email, attempted_at);
+
+-- ── Academic calendar (holidays, vacations, exam windows, events; optionally per grade) ──
+CREATE TABLE calendar_events (
+    id VARCHAR(36) PRIMARY KEY,
+    institution_id VARCHAR(36) NOT NULL,
+    academic_year_id VARCHAR(36) NOT NULL,
+    department_id VARCHAR(36) NULL, -- NULL = whole school; set = one grade (department)
+    type TEXT CHECK (type IN ('HOLIDAY','VACATION','EXAM_PERIOD','EVENT','SPECIAL_WORKING_DAY')) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    description TEXT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    classes_held INTEGER DEFAULT 0, -- HOLIDAY/VACATION on which classes are nevertheless scheduled
+    created_by VARCHAR(36) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE,
+    FOREIGN KEY (academic_year_id) REFERENCES academic_years(id) ON DELETE CASCADE,
+    FOREIGN KEY (department_id) REFERENCES departments(id) ON DELETE CASCADE
+);
+
+CREATE TABLE calendar_settings (
+    institution_id VARCHAR(36) PRIMARY KEY,
+    saturday_rule VARCHAR(12) NOT NULL DEFAULT 'ALTERNATE', -- ALTERNATE | ALL_OFF | ALL_WORKING
+    first_off_saturday DATE NULL, -- anchor: this Saturday is off, then every other one
+    block_attendance_when_closed INTEGER DEFAULT 1, -- weekly-off days (Sun / off Saturdays)
+    FOREIGN KEY (institution_id) REFERENCES institutions(id) ON DELETE CASCADE
+);
+CREATE INDEX idx_cal_inst_year ON calendar_events (institution_id, academic_year_id, start_date);

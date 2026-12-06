@@ -3,7 +3,7 @@
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
 const path = require('path');
-const { USERS, uniq, apiAs } = require('../support/helpers');
+const { USERS, IDS, uniq, apiAs } = require('../support/helpers');
 
 const template = fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'sample-students.csv'), 'utf8');
 
@@ -63,7 +63,7 @@ test.describe('Bulk CSV import', () => {
   });
 
   test('timetable CSV imports slots for an active-year class', async () => {
-    const cls = (await admin.get('/api/admin/classes.php')).body.data.items[0];
+    const cls = { id: IDS.mathClassA }; // a fixed class — "the first class in the list" changes as the school grows
     const csv = `class_id,day_of_week,start_time,end_time,room\n${cls.id},SATURDAY,11:00,11:45,E2E-1\n`;
     const r = await admin.post('/api/admin/import-csv.php', { type: 'timetable', csv_text: csv });
     expect(r.status).toBe(201);

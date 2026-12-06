@@ -4,8 +4,11 @@ import {
   h, card, stat, dataTable, formModal, openModal, toast, badge, fmt, icon, confirmDialog, options,
   segmented, lockedState, buildForm, ROLE_LABELS, errorBox, rerenderInto,
 } from '../ui.js';
+import { closedBanner, upcomingBreaksCard } from '../calendar-widgets.js';
+import { renderCalendar } from './calendar.js';
 import { bootLayout, tierAtLeast } from '../layout.js';
 import { birthdaysWidget, noticesWidget, loadEngagement, timetableGrid } from '../widgets.js';
+import { donut } from '../viz.js';
 import { renderLibrary } from '../modules/library.js';
 import { renderFees } from '../modules/fees.js';
 import { renderTransport } from '../modules/transport.js';
@@ -15,9 +18,10 @@ const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'
 
 /* ═══════════════════ Overview ═══════════════════ */
 async function renderOverview(root, ctx) {
-  const [dash, eng] = await Promise.all([get('admin/dashboard'), loadEngagement(ctx.modules)]);
+  const [dash, eng, closed, breaks] = await Promise.all([get('admin/dashboard'), loadEngagement(ctx.modules), closedBanner(), upcomingBreaksCard()]);
   const year = dash.academic_year;
   root.append(
+    closed,
     year ? null : h('div', { class: 'alert-warn' }, 'No active academic year. Create one under ', h('a', { href: '#/academic-years', class: 'font-semibold underline' }, 'Academic Years'), ' to get started.'),
     h('div', { class: 'grid grid-cols-2 gap-4 lg:grid-cols-4' },
       stat('Students', dash.counts.students, { iconName: 'grad', tone: 'brand', id: 'stat-students' }),
@@ -40,6 +44,12 @@ async function renderOverview(root, ctx) {
               { label: 'Date', render: (r) => fmt.date(r.exam_date) }, { label: 'Countdown', render: (r) => badge(fmt.countdown(r.days_left), 'violet') }] }),
         })),
       h('div', { class: 'space-y-6' },
+        card({ id: 'people-mix', title: 'People', subtitle: 'Who is on the platform',
+          body: donut([
+            { label: 'Students', value: dash.counts.students, color: '#4f46e5' }, { label: 'Faculty', value: dash.counts.faculty, color: '#8b5cf6' },
+            { label: 'Parents', value: dash.counts.parents, color: '#0ea5e9' },
+          ], { centerLabel: 'People by role' }) }),
+        breaks,
         eng.birthdays ? birthdaysWidget(eng.birthdays) : null,
         eng.notices ? noticesWidget(eng.notices) : null)),
   );
@@ -107,6 +117,16 @@ async function renderYears(root, ctx) {
     } catch (e) { toast(e.message, 'error'); } finally { cloneBtn.disabled = false; }
   });
 
+  const copyCalBtn = h('button', { type: 'button', class: 'btn-secondary', id: 'copy-calendar-btn' }, icon('calendar'), 'Copy calendar');
+  copyCalBtn.addEventListener('click', async () => {
+    if (cloneSource.value === cloneTarget.value) { toast('Choose two different years', 'error'); return; }
+    copyCalBtn.disabled = true;
+    try {
+      const r = await patch('admin/academic-years', { id: cloneTarget.value, action: 'copy_calendar', source_year_id: cloneSource.value });
+      toast(`${r.copied} calendar event(s) copied — review the dates`);
+    } catch (e) { toast(e.message, 'error'); } finally { copyCalBtn.disabled = false; }
+  });
+
   const classLabel = (c) => `${c.name} · ${c.subject_name} (${c.academic_year_name})`;
   const fromSel = h('select', { id: 'promote-from', class: 'input' }, h('option', { value: '' }, 'Choose source class…'),
     allClasses.items.map((c) => h('option', { value: c.id }, classLabel(c))));
@@ -143,7 +163,7 @@ async function renderYears(root, ctx) {
         h('h3', { class: 'flex items-center gap-2 text-sm font-semibold text-slate-900' }, h('span', { class: 'grid h-6 w-6 place-items-center rounded-full bg-brand-600 text-xs text-white' }, '1'), 'Clone class structure'),
         h('div', {}, h('label', { class: 'label', for: 'clone-source' }, 'From year'), cloneSource),
         h('div', {}, h('label', { class: 'label', for: 'clone-target' }, 'Into year'), cloneTarget),
-        cloneBtn),
+        cloneBtn, copyCalBtn),
       h('div', { class: 'space-y-3 rounded-2xl bg-slate-50/70 p-4' },
         h('h3', { class: 'flex items-center gap-2 text-sm font-semibold text-slate-900' }, h('span', { class: 'grid h-6 w-6 place-items-center rounded-full bg-brand-600 text-xs text-white' }, '2'), 'Bulk promote students'),
         h('div', {}, h('label', { class: 'label', for: 'promote-from' }, 'From class'), fromSel),
@@ -417,7 +437,7 @@ async function renderExams(root, ctx) {
       { name: 'exam_date', label: 'Date', type: 'date', required: true },
       { name: 'max_marks', label: 'Max marks', type: 'number', min: 1, required: true, value: 100 },
     ],
-    onSubmit: async (v) => { await post('admin/exams', v); ctx.rerender(); },
+    onSubmit: async (v) => { const r = await post('admin/exams', v); (r.warnings || []).forEach((w) => toast(w, 'info')); ctx.rerender(); },
   });
   root.append(card({
     title: 'Exams', subtitle: 'Active academic year — faculty enter marks for their own classes', id: 'exams-card', bodyClass: '',
@@ -487,7 +507,20 @@ async function renderImport(root) {
     },
   });
 
+  const calResult = h('div', { id: 'csv-calendar-result' });
+  const { form: calForm } = buildForm([{ name: 'file', label: 'Calendar CSV', type: 'file', accept: '.csv,text/csv', required: true, full: true }], {
+    id: 'csv-calendar-form', submitText: 'Import calendar events',
+    onSubmit: async (v) => {
+      const fd = new FormData(); fd.append('type', 'calendar'); fd.append('file', v.file);
+      try { const r = await upload('admin/import-csv', fd); importResult(calResult, { message: `Imported ${r.created} calendar event(s)${r.skipped ? ` (${r.skipped} already existed)` : ''}.` }); toast('Calendar imported'); } catch (e) { importResult(calResult, null, e); }
+    },
+  });
   root.append(h('div', { class: 'grid gap-6 xl:grid-cols-2' },
+    card({
+      id: 'csv-calendar-card', title: 'Academic calendar', subtitle: 'Columns: title, type, start_date, end_date (+ department_code, description, classes_held)',
+      actions: h('button', { type: 'button', class: 'btn-ghost', onclick: () => downloadCsv('calendar-template.csv', 'title,type,start_date,end_date,department_code,description,classes_held\nFounders Day,HOLIDAY,2026-09-02,2026-09-02,,School anniversary,no\n') }, icon('download'), 'Template'),
+      body: h('div', { class: 'space-y-4' }, calForm, calResult),
+    }),
     card({
       id: 'csv-students-card', title: 'Students + parents', subtitle: 'One row per student. Parents are created (or re-used) and linked automatically.',
       actions: h('button', { type: 'button', class: 'btn-ghost', onclick: () => downloadCsv('students-template.csv', 'student_name,email,enrollment_number,parent_email,parent_name,phone,date_of_birth,gender\nRiya Sen,riya.sen@example.com,GW-2026-101,amit.sen@example.com,Amit Sen,+91 98450 00000,2011-05-14,FEMALE\n') }, icon('download'), 'Template'),
@@ -532,6 +565,7 @@ bootLayout({
   roles: ['ADMIN'],
   sections: [
     { id: 'overview', label: 'Overview', icon: 'home', title: 'Dashboard', render: renderOverview },
+    { id: 'calendar', label: 'Academic Calendar', icon: 'calendar', title: 'Academic Calendar', render: renderCalendar },
     { id: 'academic-years', label: 'Academic Years', icon: 'calendar', title: 'Academic Years & Rollover', render: renderYears },
     { id: 'structure', label: 'Departments & Subjects', icon: 'layers', render: renderStructure },
     { id: 'classes', label: 'Classes & Timetable', icon: 'building', render: (r, c) => renderClasses(r, c) },

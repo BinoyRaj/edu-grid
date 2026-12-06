@@ -57,7 +57,13 @@ if ($method === 'POST') {
     $v->check();
     $id = uuid_v4();
     db_exec("INSERT INTO exams (id, class_id, name, exam_date, max_marks) VALUES (?, ?, ?, ?, ?)", [$id, $classId, $name, $date, $max]);
-    json_success(['exam' => ['id' => $id, 'class_id' => $classId, 'name' => $name, 'exam_date' => $date, 'max_marks' => $max]], 'Exam created', 201);
+    // Soft calendar check: warn (never block) when the paper falls on a closed day for this grade.
+    $warnings = [];
+    $cal = day_info($inst, $date, $class['department_id']);
+    if (!$cal['working']) {
+        $warnings[] = "{$date} is not a school day ({$cal['reason']}). Check the academic calendar.";
+    }
+    json_success(['exam' => ['id' => $id, 'class_id' => $classId, 'name' => $name, 'exam_date' => $date, 'max_marks' => $max], 'warnings' => $warnings], 'Exam created', 201);
 }
 
 $id = (string) query_param('id', '');

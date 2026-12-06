@@ -160,17 +160,18 @@ export function card({ title, subtitle, actions, body, id, cls = '', bodyClass =
     h('div', { class: bodyClass }, body));
 }
 
-export function stat(label, value, { iconName = 'chart', tone = 'brand', hint, id } = {}) {
+export function stat(label, value, { iconName = 'chart', tone = 'brand', hint, id, delta } = {}) {
   const tones = {
-    brand: 'bg-brand-50 text-brand-600', green: 'bg-emerald-50 text-emerald-600', red: 'bg-rose-50 text-rose-600',
-    amber: 'bg-amber-50 text-amber-600', sky: 'bg-sky-50 text-sky-600', violet: 'bg-violet-50 text-violet-600',
+    brand: 'text-brand-600', green: 'text-emerald-600', red: 'text-rose-600',
+    amber: 'text-amber-600', sky: 'text-sky-600', violet: 'text-violet-600',
   };
-  return h('div', { class: 'stat', id },
-    h('div', { class: `stat-icon ${tones[tone] || tones.brand}` }, icon(iconName, 'h-6 w-6')),
+  const t = tones[tone] ? tone : 'brand';
+  return h('div', { class: `stat stat-${t}`, id },
+    h('div', { class: `stat-icon ${tones[t]}` }, icon(iconName, 'h-6 w-6')),
     h('div', { class: 'min-w-0' },
-      h('div', { class: 'stat-value', 'data-value': '' }, value),
+      h('div', { class: 'flex items-center gap-2' }, h('div', { class: 'stat-value', 'data-value': '' }, value), delta || null),
       h('div', { class: 'stat-label' }, label),
-      hint ? h('div', { class: 'mt-0.5 truncate text-xs text-slate-400' }, hint) : null));
+      hint ? h('div', { class: 'mt-0.5 truncate text-xs text-slate-500' }, hint) : null));
 }
 
 export function emptyState(text, iconName = 'doc') {

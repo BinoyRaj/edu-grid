@@ -29,6 +29,12 @@ return [
     'DB_PASS'        => $env('DB_PASS', ''),
     'DB_SQLITE_PATH' => $env('DB_PATH', __DIR__ . '/../database/edugrid.sqlite'),
 
+    // Quick-login buttons on /login.html (dev/staging testing aid). Defaults to ON for
+    // development|staging|testing and is ALWAYS off when APP_ENV is 'production'.
+    // Only seeded demo accounts that exist in the DB are listed.
+    'QUICK_LOGIN'          => $env('QUICK_LOGIN', in_array($env('APP_ENV', 'development'), ['development', 'staging', 'testing'], true) ? '1' : '0'),
+    'QUICK_LOGIN_PASSWORD' => $env('QUICK_LOGIN_PASSWORD', 'TestPass@123'),
+
     // Sessions & mobile tokens
     'SESSION_NAME'   => 'EDUGRIDSESS',
     'TOKEN_TTL_DAYS' => (int) $env('TOKEN_TTL_DAYS', 30),

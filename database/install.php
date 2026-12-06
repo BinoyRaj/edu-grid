@@ -117,12 +117,16 @@ if ($exists) {
 }
 
 if ($seed !== 'none') {
-    $seedFile = __DIR__ . ($seed === 'stg' ? '/seed_stg.sql' : '/seed.sql');
+    // STG/E2E = the two small schools + the Greenwood High School dataset
+    // (generated from docs/greenwood_high_school_test_dataset.md by database/tools/gen-greenwood-high.js).
+    $seedFiles = $seed === 'stg' ? ['seed_stg.sql', 'seed_greenwood_high.sql', 'seed_calendar.sql'] : ['seed.sql'];
     $pdo->beginTransaction();
     try {
-        $n = run_file($pdo, $seedFile, $driver, true);
+        foreach ($seedFiles as $name) {
+            $n = run_file($pdo, __DIR__ . '/' . $name, $driver, true);
+            echo "Seeded: {$n} statements from {$name}\n";
+        }
         $pdo->commit();
-        echo "Seeded: {$n} statements from " . basename($seedFile) . "\n";
     } catch (Throwable $e) {
         $pdo->rollBack();
         fwrite(STDERR, 'Seed failed: ' . $e->getMessage() . "\n");

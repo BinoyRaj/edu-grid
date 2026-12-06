@@ -66,6 +66,14 @@ if ($method === 'GET') {
 if (!$class['year_is_active']) {
     json_forbidden('Past academic years are read-only', 'YEAR_READ_ONLY');
 }
+// Calendar guard: no attendance on holidays / vacations / weekly-off days unless classes are scheduled.
+$cal = day_info($inst, $date, $class['department_id']);
+if (!$cal['working']) {
+    $weeklyOnly = $cal['kind'] === 'weekly';
+    if (!$weeklyOnly || calendar_settings($inst)['block_attendance_when_closed']) {
+        json_error('SCHOOL_CLOSED', "Attendance cannot be marked: {$cal['reason']}. Ask the admin to mark it as a day classes are held.", 409);
+    }
+}
 $records = $in['records'] ?? null;
 if (!is_array($records) || !$records) {
     $v->addError('records', 'Provide at least one attendance record');

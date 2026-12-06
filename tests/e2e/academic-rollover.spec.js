@@ -98,4 +98,18 @@ test.describe.serial('Academic year rollover', () => {
     expect(roster.body.data.students.find((s) => s.student_id === IDS.studentA).marks_obtained).toBe(42);
     await faculty.dispose();
   });
+
+  test('copy the academic calendar into the new year (shifted by a year, idempotent)', async () => {
+    const years = (await admin.get('/api/admin/academic-years.php')).body.data.items;
+    const newYear = years.find((y) => y.name === NEW_YEAR);
+    const r = await admin.patch('/api/admin/academic-years.php', { id: newYear.id, action: 'copy_calendar', source_year_id: IDS.yearA });
+    expect(r.status).toBe(200);
+    expect(r.body.data.copied).toBeGreaterThan(5);
+    const items = (await admin.get('/api/admin/calendar.php', { academic_year_id: newYear.id })).body.data.items;
+    const diwali = items.find((e) => e.title === 'Diwali break');
+    expect(diwali.start_date).toBe('2027-11-08');
+    expect(items.every((e) => e.start_date >= '2027-06-01' && e.end_date <= '2028-03-31')).toBe(true);
+    const again = await admin.patch('/api/admin/academic-years.php', { id: newYear.id, action: 'copy_calendar', source_year_id: IDS.yearA });
+    expect(again.body.data.copied).toBe(0);
+  });
 });

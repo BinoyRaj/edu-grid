@@ -10,6 +10,7 @@
  *             Creates users + parent_profiles + student_profiles (linked), must_change_password = TRUE,
  *             all inside ONE transaction — any invalid row aborts the whole import (400 + row errors).
  * timetable — header: class_id,day_of_week,start_time,end_time,room
+ * calendar  — header: title,type,start_date,end_date  optional: department_code,description,classes_held
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../includes/bootstrap.php';
@@ -21,8 +22,8 @@ require_tier('GROWTH', 'Bulk CSV import');
 
 $in = input();
 $type = strtolower((string) ($in['type'] ?? ''));
-if (!in_array($type, ['students', 'timetable'], true)) {
-    json_validation_error(['type' => 'Must be one of: students, timetable']);
+if (!in_array($type, ['students', 'timetable', 'calendar'], true)) {
+    json_validation_error(['type' => 'Must be one of: students, timetable, calendar']);
 }
 
 // ── Read CSV text from upload or body ──
@@ -85,6 +86,59 @@ function require_headers(array $headers, array $required): void
     if ($missing) {
         json_validation_error(['file' => 'Missing required column(s): ' . implode(', ', $missing)]);
     }
+}
+
+/* ─────────────────────────── Calendar ─────────────────────────── */
+if ($type === 'calendar') {
+    require_headers($headers, ['title', 'type', 'start_date', 'end_date']);
+    $deptByCode = [];
+    foreach (db_all("SELECT id, code FROM departments WHERE institution_id = ?", [$inst]) as $d) {
+        $deptByCode[strtoupper($d['code'])] = $d['id'];
+    }
+    $years = db_all("SELECT id, start_date, end_date FROM academic_years WHERE institution_id = ?", [$inst]);
+    $okDate = static fn ($s) => ($d = DateTime::createFromFormat('!Y-m-d', $s)) && $d->format('Y-m-d') === $s;
+    $errors = [];
+    $valid = [];
+    foreach ($rows as $r) {
+        $line = $r['_line'];
+        $type2 = strtoupper($r['type']);
+        $dept = null;
+        $yearId = null;
+        foreach ($years as $y) {
+            if ($okDate($r['start_date']) && $r['start_date'] >= $y['start_date'] && $r['start_date'] <= $y['end_date'] && $r['end_date'] <= $y['end_date']) {
+                $yearId = $y['id'];
+            }
+        }
+        if ($r['title'] === '') {
+            $errors["row_{$line}"] = 'title is required';
+        } elseif (!in_array($type2, CALENDAR_TYPES, true)) {
+            $errors["row_{$line}"] = 'type must be one of: ' . implode(', ', CALENDAR_TYPES);
+        } elseif (!$okDate($r['start_date']) || !$okDate($r['end_date']) || $r['end_date'] < $r['start_date']) {
+            $errors["row_{$line}"] = 'start_date/end_date must be YYYY-MM-DD with end on or after start';
+        } elseif (!$yearId) {
+            $errors["row_{$line}"] = 'dates must fall inside one academic year';
+        } elseif (($r['department_code'] ?? '') !== '' && !($dept = $deptByCode[strtoupper($r['department_code'])] ?? null)) {
+            $errors["row_{$line}"] = 'unknown department_code';
+        } else {
+            $valid[] = [$yearId, $dept, $type2, $r['title'], ($r['description'] ?? '') ?: null, $r['start_date'], $r['end_date'], in_array(strtolower($r['classes_held'] ?? ''), ['1', 'true', 'yes'], true) && in_array($type2, ['HOLIDAY', 'VACATION'], true) ? 1 : 0];
+        }
+    }
+    if ($errors) {
+        json_validation_error($errors, 'Import aborted: ' . count($errors) . ' invalid row(s). No data was saved.');
+    }
+    $created = with_transaction(function () use ($valid, $inst) {
+        $n = 0;
+        foreach ($valid as [$yearId, $dept, $t, $title, $desc, $s, $e, $held]) {
+            if (db_val("SELECT id FROM calendar_events WHERE institution_id = ? AND type = ? AND title = ? AND start_date = ? AND end_date = ? AND COALESCE(department_id,'') = ?", [$inst, $t, $title, $s, $e, $dept ?? ''])) {
+                continue;   // idempotent re-import
+            }
+            db_exec("INSERT INTO calendar_events (id, institution_id, academic_year_id, department_id, type, title, description, start_date, end_date, classes_held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [uuid_v4(), $inst, $yearId, $dept, $t, $title, $desc, $s, $e, $held]);
+            $n++;
+        }
+        return $n;
+    });
+    json_success(['type' => 'calendar', 'created' => $created, 'skipped' => count($valid) - $created], "{$created} calendar event(s) imported", 201);
 }
 
 /* ─────────────────────────── Timetable ─────────────────────────── */
